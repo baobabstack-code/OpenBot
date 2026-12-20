@@ -1,6 +1,4 @@
-channels:
-  - id: general-assistant
-    name: General Assistant
-    description: Ask for help with everyday work.
-    permitted_agents: [general-assistant]
-    allowed_groups: [all]
+# No channels. A channel a package declares gets no membership rows when the package is
+# synchronized, so nobody could open it (docs/configuration.md, "channels.yaml"). Every Bot here is
+# reached from Bots, in a conversation of its own, which needs no channel.
+channels: []

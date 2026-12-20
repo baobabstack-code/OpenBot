@@ -260,7 +260,8 @@ skills:
       that matches nothing stays unpriced and is flagged; never fill it from what similar work
       usually costs. Below the table give the subtotal, any minimum charge, tax and payment terms
       from the list, then the scope, what is excluded and the assumptions you made. Ask every open
-      question in one message at the end. The quote is a draft: never send it to the customer.
+      question in one message at the end. The quote is a draft: send it only when the person asks,
+      and then as written.
     tools:
       - google-drive/search_files
       - google-drive/read_file_content

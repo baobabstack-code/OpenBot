@@ -22,7 +22,12 @@ The Estimator registers when the deployment starts. The other eight are in
 `examples/small-business/catalog/`; copy the ones you want into `examples/small-business/agents/`
 and restart (see below).
 
-None of them sends, posts, publishes, pays or contacts anyone. Each one drafts, and you decide.
+None of them sends, posts, publishes, pays or contacts anyone of its own accord. Each one drafts,
+and you decide. The Estimator sends a quote when you ask it to, and OpenBot shows you the message on
+an approval card before anything goes.
+
+You reach every one of them from **Bots**, in a conversation of its own. The package declares no
+channels: a channel a package declares has nobody in it, so nobody could open it.
 The Web Editor and the Demo Video Producer work in the Bot's own computer, so they need a
 deployment with Bot computers; the Demo Video Producer installs its video tools there itself.
 
@@ -37,8 +42,9 @@ deployment with Bot computers; the Demo Video Producer installs its video tools 
 4. Read the draft. Every quantity says where it came from, so you can trace each line back to the
    request and your prices. Answer its questions in one reply, and it fills in the lines it left
    blank.
-5. Send the quote yourself. If you ask the Estimator to email it, OpenBot shows you the message on
-   an approval card first, and nothing is sent until you allow it.
+5. Send the quote yourself, or ask the Estimator to email it. It never sends one on its own. When
+   you ask, OpenBot shows you the message on an approval card first, and nothing is sent until you
+   allow it.
 
 To have it draft a quote for every new request, ask it: "When a quote request arrives in my inbox,
 draft a quote." That makes a routine that wakes on new email (see [Routines](routines.md)).
@@ -59,6 +65,11 @@ conversations when it switches. It keeps the General Assistant, which makes new 
 a conversation, and the fintech package's skills.
 
 To add a role from the catalogue, copy its file from `examples/small-business/catalog/` into
-`examples/small-business/agents/` and restart. To remove one, delete its file there. Copying a file
-in gives the Bot its instructions and skills, not access: what it can reach is what you connect and
-grant it on **Apps**.
+`examples/small-business/agents/` and restart. Copying a file in gives the Bot its instructions and
+skills, not access: what it can reach is what you connect and grant it on **Apps**.
+
+To stop a role registering on a deployment that hasn't started with it yet, delete its file from
+`agents/`. **Deleting the file doesn't remove a Bot that has already registered.** Its row stays,
+still owned by the package, so it is still listed on **Bots** and its delete is refused as protected.
+To retire it, delete its file and also set `deleted_at` on its `agent_profiles` row in the database,
+which is what deleting a Bot somebody made does (see [Configuration](configuration.md)).

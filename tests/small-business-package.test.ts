@@ -116,14 +116,10 @@ test("the catalogue carries the eight roles beside the Estimator, each with a sk
     expect(bots.get(id)?.skills, id).toContain(skill);
 });
 
-test("every channel lets in only Bots that register at start", async () => {
-  const ids = new Set((await started()).map(({ bot }) => bot.id));
-  for (const channel of (await read(join(pkg, "channels.yaml"))).channels as {
-    id: string;
-    permitted_agents: string[];
-  }[])
-    for (const agent of channel.permitted_agents)
-      expect(ids.has(agent), `${channel.id}: ${agent}`).toBe(true);
+// A channel a package declares gets no membership rows, so nobody could open it
+// (docs/configuration.md, "channels.yaml"). The roles are reached from Bots instead.
+test("the package declares no channel, since a package's channel has nobody in it", async () => {
+  expect((await read(join(pkg, "channels.yaml"))).channels).toEqual([]);
 });
 
 test("the package keeps the deployment's tenant id, so switching to it keeps its Bots and conversations", async () => {

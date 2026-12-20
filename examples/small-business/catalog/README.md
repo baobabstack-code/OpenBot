@@ -8,5 +8,5 @@ adds instructions and no capability.
 Each file has two pieces of text. `role_description` is the sentence a person reads under the Bot's
 name. `system_prompt` is what the Bot runs on, under the 1,000 characters the Bot form allows: who
 the work is for, the order to do it in, what it must never do and why, and what to deliver when
-part of the work comes back empty. Every role here drafts and never sends; OpenBot asks the person
-before anything is sent.
+part of the work comes back empty. Every role here drafts and never sends of its own accord;
+OpenBot asks the person before anything is sent.
