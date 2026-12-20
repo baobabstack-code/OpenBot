@@ -262,6 +262,12 @@ test("in a shared conversation a reply is graded against the question of the per
         personId: ANA,
         steps: [{ name: "read_sheet", result: "Prices" }],
       }),
+      // A turn waiting on Ben doesn't hold back the finished replies after it.
+      msg("bot", "", {
+        personId: BEN,
+        status: "waiting",
+        reason: "Waiting for Ben to sign in.",
+      }),
       msg("system", "Weekly quotes ran", {
         origin: { kind: "routine", title: "Weekly quotes" },
       }),
