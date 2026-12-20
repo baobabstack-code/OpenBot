@@ -442,6 +442,10 @@ services:
         target: /openbot-chatgpt
         bind:
           create_host_path: true
+      # Baobab Stack: the server image carries its own copy of `examples/`, so a package this
+      # repository adds reaches it only through a mount. Read-only, and unused unless
+      # TENANT_PACKAGE_DIR names it (`../examples/small-business`).
+      - ./examples/small-business:/app/examples/small-business:ro
     ports:
       # Two host ports, one process. The app's is the address a window is given: the server serves
       # the built app itself, so that one port reaches both halves on one origin. The server's is
