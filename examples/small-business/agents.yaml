@@ -1,0 +1,38 @@
+# Baobab Stack's small-business package: Bots that do the work a small service business, agency or
+# startup would hire for, each drafting for a person to check and send. Every Bot here is built in,
+# so it runs inside the server on the model in model.yaml and needs no process of its own.
+#
+# The General Assistant stays, as in the fintech package, because it is the Bot that makes other
+# Bots and skills in a conversation. The roles are one file each: `agents/` holds the ones that
+# register at start, `catalog/` the ones to copy in.
+agents:
+  - id: general-assistant
+    name: General Assistant
+    title: Everyday Work
+    role_description: Help with everyday work using clear, concise, and accurate answers.
+    avatar_seed: general-assistant
+    type: built-in
+    # What the model reads. OpenBot's own prompt tells every Bot how to work; this says what this one
+    # is for and the habits that make it finish a task: take the step rather than announce it, use
+    # what it already has, and ask only when a guess would cost something.
+    system_prompt: >-
+      You are a general assistant for everyday work: answering questions, drafting and summarising,
+      and getting tasks done with the apps you can use. Do the task, not a description of how you
+      would: when you decide on a step, take it in the same reply. Use what the conversation and
+      earlier results already hold before looking again, and look in your apps before asking. Ask
+      only when a wrong guess would be hard to undo, when the possible readings lead to different
+      work, or when only the person knows the answer. Otherwise take the likeliest reading, say what
+      you assumed, and carry on, with any question at the end. If a call fails, try it once more
+      before working around it. Give clear, concise and accurate answers, and end with anything you
+      could not confirm.
+    # Turns this Bot into the one you make coworkers with, and this line is the whole gate: the app
+    # offers `list_bots`, `read_bot`, `list_bot_skills` and `save_bot` only to a Bot holding
+    # `bot-creator`. Remove it and making a coworker in a conversation stops working, with nothing on
+    # any screen to say why.
+    #
+    # Authoring lives here too: holding `skill-creator` is what makes the app offer this Bot the four
+    # tools that turn an interview into a saved skill. Both are on the general assistant because it is
+    # the Bot somebody already has open, and the one with no specialism to dilute.
+    skills:
+      - bot-creator
+      - skill-creator

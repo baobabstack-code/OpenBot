@@ -1,0 +1,4 @@
+# No channels. A channel a package declares gets no membership rows when the package is
+# synchronized, so nobody could open it (docs/configuration.md, "channels.yaml"). Every Bot here is
+# reached from Bots, in a conversation of its own, which needs no channel.
+channels: []
