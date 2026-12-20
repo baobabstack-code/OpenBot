@@ -6,7 +6,8 @@ Langfuse. There, a second model grades it against a rubric you write, such as "e
 names where its price came from", and Langfuse keeps the pass rate for each Bot over time.
 
 - **What is graded:** the replies of the Bots of one person, whoever made the API key the worker
-  uses, and the shared conversations that person is in.
+  uses, and the shared conversations that person is in. A private answer, worked out with somebody's own apps,
+  is graded only once its person shares it.
 - **Where you see it:** in Langfuse, not in OpenBot. Each reply is a trace named for its Bot, with
   the person's message as input and the reply as output.
 - **Where your data goes:** to the Langfuse you point it at. Your own Langfuse keeps it on your

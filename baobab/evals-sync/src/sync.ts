@@ -1,25 +1,26 @@
 /**
- * One pass: read what changed in the person's conversations since the last pass, and send each
- * finished Bot reply to Langfuse once.
+ * One pass: read what changed in the person's conversations, and send each finished Bot reply
+ * that hasn't been sent to Langfuse.
  */
 import { readFile, rename, writeFile } from "node:fs/promises";
 import type { LangfuseSink } from "./langfuse";
-import { type Message, type OpenBot, OpenBotError } from "./openbot";
+import type { OpenBot } from "./openbot";
 import { runsFrom } from "./runs";
 
-/** Where each exchange was read up to, kept in one JSON file between passes and restarts. */
+/** What has been sent, kept in one JSON file between passes and restarts. */
 export type State = {
-  /** `${conversationId}|${botId or "group"}` → the last finished reply sent. */
-  watermarks: Record<string, string>;
-  /** conversationId → its lastMessageAt when it was last read, to skip what hasn't changed. */
+  /** `${conversationId}:${messageId}` of every reply sent → when it was said, to prune by. */
+  sent: Record<string, string>;
+  /** conversationId → its lastMessageAt when it was last read with nothing left to change. */
   seen: Record<string, string | null>;
 };
 
 export async function loadState(path: string): Promise<State> {
   try {
-    return JSON.parse(await readFile(path, "utf8")) as State;
+    const raw = JSON.parse(await readFile(path, "utf8"));
+    return { sent: raw.sent ?? {}, seen: raw.seen ?? {} };
   } catch {
-    return { watermarks: {}, seen: {} };
+    return { sent: {}, seen: {} };
   }
 }
 
@@ -31,6 +32,15 @@ export async function saveState(path: string, state: State): Promise<void> {
 
 export type PassResult = { sent: number; conversations: number };
 
+/**
+ * Each changed conversation is read back to `since`, and a reply is sent unless its id is in
+ * `state.sent`. Reading the window again, rather than only what came after the last reply sent,
+ * keeps the question a later reply answers in view, and leaves nothing to skip when a reply
+ * finishes out of order.
+ *
+ * `state` changes only once Langfuse has taken the whole pass. A pass that fails changes nothing,
+ * and the next one sends its replies again onto the same observations.
+ */
 export async function syncOnce(
   openbot: OpenBot,
   sink: LangfuseSink,
@@ -38,53 +48,44 @@ export async function syncOnce(
   options: { since: Date },
 ): Promise<PassResult> {
   const names = await openbot.botNames();
-  let sent = 0;
+  const sent: Record<string, string> = {};
+  const seen: Record<string, string> = {};
   let conversations = 0;
 
   for await (const c of openbot.conversations()) {
     if (c.lastMessageAt === null) continue;
     if (state.seen[c.id] === c.lastMessageAt) continue;
-    const known = Object.keys(state.watermarks).some((k) =>
-      k.startsWith(`${c.id}|`),
-    );
-    if (!known && new Date(c.lastMessageAt) < options.since) continue;
+    if (new Date(c.lastMessageAt) < options.since) continue;
     conversations++;
 
-    // A conversation with one Bot answers the person's exchange with it, named by botId; one
-    // with several is a group, which answers its shared transcript without one.
-    const exchanges = c.botIds.length > 1 ? [undefined] : c.botIds;
+    // A shared conversation, or one with several Bots, answers its whole transcript without a
+    // botId. Any other answers the person's exchange with one Bot, named by botId.
+    const whole = c.shared === true || c.botIds.length > 1;
+    const exchanges = whole ? [undefined] : c.botIds;
     let settled = true;
     for (const botId of exchanges) {
-      const key = `${c.id}|${botId ?? "group"}`;
-      const after = state.watermarks[key];
-      let messages: Message[];
-      try {
-        messages = await openbot.messages(c.id, {
-          botId,
-          after,
-          since: options.since,
-        });
-      } catch (e) {
-        // A watermark no longer in the conversation is refused with 400: read it again without.
-        if (!(e instanceof OpenBotError && e.status === 400 && after)) throw e;
-        messages = await openbot.messages(c.id, {
-          botId,
-          since: options.since,
-        });
-      }
-      const result = runsFrom(c.id, messages);
-      const { runs, watermark } = result;
+      const messages = await openbot.messages(c.id, {
+        botId,
+        since: options.since,
+      });
+      const result = runsFrom(c.id, messages, options.since);
       settled &&= result.settled;
-      for (const run of runs) {
+      for (const run of result.runs) {
+        const key = `${c.id}:${run.messageId}`;
+        if (state.sent[key] || sent[key]) continue;
         await sink.send(run, names.get(run.botId) ?? run.botId);
-        sent++;
+        sent[key] = run.endedAt.toISOString();
       }
-      if (watermark) state.watermarks[key] = watermark;
     }
     // A reply still being written may finish without lastMessageAt moving, so the conversation
     // is only marked read once nothing in it is still changing.
-    if (settled) state.seen[c.id] = c.lastMessageAt;
+    if (settled) seen[c.id] = c.lastMessageAt;
   }
+
   await sink.flush();
-  return { sent, conversations };
+  Object.assign(state.sent, sent);
+  Object.assign(state.seen, seen);
+  for (const [key, at] of Object.entries(state.sent))
+    if (new Date(at) < options.since) delete state.sent[key];
+  return { sent: Object.keys(sent).length, conversations };
 }

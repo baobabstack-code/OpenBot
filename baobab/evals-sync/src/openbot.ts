@@ -29,6 +29,9 @@ export class OpenBotError extends Error {
   }
 }
 
+/** How far back one exchange is read when no message on a page carries a time. */
+const MAX_PAGES = 50;
+
 export class OpenBot {
   readonly #base: string;
 
@@ -36,6 +39,7 @@ export class OpenBot {
     baseUrl: string,
     private readonly apiKey: string,
     organization = "default",
+    private readonly timeoutMs = 30_000,
   ) {
     this.#base = `${baseUrl.replace(/\/+$/, "")}/api/v2/organizations/${encodeURIComponent(organization)}`;
   }
@@ -53,7 +57,12 @@ export class OpenBot {
       headers: {
         authorization: `Bearer ${this.apiKey}`,
         accept: "application/json",
+        // Without it, a shared conversation with one Bot isn't listed at all, and one with more is
+        // answered as a group.
+        "openbot-capabilities": "shared-conversations",
       },
+      // A request the server accepts and never answers would otherwise hold the worker forever.
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok)
       throw new OpenBotError(operation, res.status, await res.text());
@@ -65,7 +74,7 @@ export class OpenBot {
     return parsed.data;
   }
 
-  /** Every conversation the key's person can see, most recently used first. */
+  /** Every conversation the key's person can see, shared ones included, most recently used first. */
   async *conversations(): AsyncGenerator<Conversation> {
     let cursor: string | undefined;
     do {
@@ -81,33 +90,30 @@ export class OpenBot {
   }
 
   /**
-   * The messages of one exchange, newest first. With `after`, only what was said after that
-   * message; without it, pages back until a message is older than `since`.
+   * The messages of one exchange, newest first, back to the first page that reaches before
+   * `since`. That page is kept whole, so a reply just inside the window keeps the question asked
+   * just before it; the caller drops replies older than `since`.
    */
   async messages(
     conversationId: string,
-    options: { botId?: string; after?: string; since?: Date },
+    options: { botId?: string; since: Date },
   ): Promise<Message[]> {
     const out: Message[] = [];
     let cursor: string | undefined;
-    do {
+    for (let pages = 0; pages < MAX_PAGES; pages++) {
       const page = await this.#get(
         "listConversationMessages",
         `/conversations/${encodeURIComponent(conversationId)}/messages`,
-        { botId: options.botId, after: options.after, limit: "200", cursor },
+        { botId: options.botId, limit: "200", cursor },
         ListConversationMessagesResponse,
       );
       out.push(...page.messages);
-      const oldest = page.messages.at(-1)?.createdAt;
-      if (
-        !options.after &&
-        options.since &&
-        oldest &&
-        new Date(oldest) < options.since
-      )
-        break;
+      const reachesBack = page.messages.some(
+        (m) => m.createdAt !== null && new Date(m.createdAt) < options.since,
+      );
       cursor = page.nextCursor ?? undefined;
-    } while (cursor);
+      if (reachesBack || !cursor) break;
+    }
     return out;
   }
 
