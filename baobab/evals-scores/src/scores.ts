@@ -40,8 +40,18 @@ export type Grade = {
   average?: number;
 };
 
+/** Replies, each counted once whatever number of evaluators graded it. */
+export type Replies = {
+  /** Replies with at least one grade of any kind. */
+  graded: number;
+  /** Replies with a pass or fail: failed if any evaluator failed it, else passed. */
+  passed: number;
+  failed: number;
+};
+
 export type Grades = {
   grades: Grade[];
+  replies: Replies;
   /** How many of the Bot's runs the period holds. */
   runs: number;
   /** False when there were more runs or scores than one answer reads; the figures then cover only part. */
@@ -190,6 +200,30 @@ export async function grades(
     if (!held || held.timestamp < s.timestamp) latest.set(key, s);
   }
 
+  // Each reply once: failed if any evaluator failed it, passed if one passed it and none failed.
+  const byReply = new Map<string, "passed" | "failed" | "neither">();
+  for (const [key, s] of latest) {
+    const trace = key.slice(0, key.indexOf("|"));
+    const outcome =
+      s.dataType === "BOOLEAN"
+        ? s.value === true || s.value === 1 || s.value === "true"
+          ? "passed"
+          : "failed"
+        : s.dataType === "CATEGORICAL" &&
+            String(s.value).toUpperCase() === "PASS"
+          ? "passed"
+          : s.dataType === "CATEGORICAL" &&
+              String(s.value).toUpperCase() === "FAIL"
+            ? "failed"
+            : "neither";
+    const held = byReply.get(trace);
+    if (held === "failed") continue;
+    if (outcome === "failed" || held === undefined || held === "neither")
+      byReply.set(trace, outcome === "neither" && held ? held : outcome);
+  }
+  const replies: Replies = { graded: byReply.size, passed: 0, failed: 0 };
+  for (const o of byReply.values()) if (o !== "neither") replies[o]++;
+
   // Keyed by kind and name, so two kinds of score with one name stay apart.
   const out = new Map<string, Grade & { sum: number }>();
   for (const s of latest.values()) {
@@ -228,6 +262,7 @@ export async function grades(
   );
   return {
     grades: result,
+    replies,
     runs: runs.traceIds.length,
     complete: runs.complete && read.complete,
   };

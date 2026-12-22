@@ -11,7 +11,8 @@
     "management-agent",
     "tokens",
     "baobab/evals-sync",
-    "baobab/evals-scores"
+    "baobab/evals-scores",
+    "baobab/fleet"
   ],
   "scripts": {
     "build": "bun run generate:app-config && bun run --filter '*' build",
