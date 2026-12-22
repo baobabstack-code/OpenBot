@@ -3,163 +3,197 @@ import {
   Client,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { scoresEndpoint } from "../src/server";
+import { parseBots, scoresEndpoint } from "../src/server";
 
 // The tool end to end, as OpenBot reaches it: a real MCP client over HTTP, with the key OpenBot
 // stores for the server, calls get_bot_scores; the server reads a fake Langfuse that answers the
-// v2 metrics API from stored scores the way Langfuse does (Basic auth, a `query` JSON with view,
-// metrics, timestamps and filters; rows keyed by dimension and `${aggregation}_${measure}`; high-
-// cardinality dimensions refused).
+// two endpoints it uses as Langfuse documents them:
+//  - GET /api/public/v2/observations: Basic auth, `filter` JSON (tags arrayOptions, startTime
+//    datetime), `environment`, `limit` at most 1000, cursor paging in `meta.cursor`, where a page
+//    may hold fewer than `limit` items while a cursor is present.
+//  - GET /api/public/v3/scores: `traceId` comma separated (OR), `environment`, `fields=subject`,
+//    `limit` at most 100, cursor paging; each score with its subject (trace or observation).
+// Pages here are 3 items long, so every read has to page.
 
 const KEY = "evals-scores-test-key-0123456789";
 const NOW = new Date("2026-12-22T12:00:00Z");
 const DAY = 24 * 3600 * 1000;
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
+const PAGE = 3;
 
+type Obs = {
+  id: string;
+  traceId: string;
+  tags: string[];
+  startTime: Date;
+  environment: string;
+};
 type Score = {
-  traceName: string;
+  id: string;
+  traceId: string;
   name: string;
   dataType: "CATEGORICAL" | "BOOLEAN" | "NUMERIC";
-  stringValue?: string;
-  value?: number;
+  value: string | boolean | number;
   timestamp: Date;
+  environment: string;
+  onObservation?: boolean;
 };
+const observations: Obs[] = [];
 const scores: Score[] = [];
-const label = (bot: string, value: string, daysAgo: number) =>
-  scores.push({
-    traceName: bot,
-    name: "rubric",
-    dataType: "CATEGORICAL",
-    stringValue: value,
-    timestamp: ago(daysAgo),
-  });
-// This week: 9 of 10 pass. The week before: 4 of 8.
-for (let i = 0; i < 9; i++) label("Estimator", "PASS", 1 + i * 0.5);
-label("Estimator", "FAIL", 2);
-for (let i = 0; i < 4; i++) label("Estimator", "PASS", 8 + i);
-for (let i = 0; i < 4; i++) label("Estimator", "FAIL", 9 + i);
-// Another Bot's grades never count for the Estimator.
-for (let i = 0; i < 5; i++) label("Lead Finder", "FAIL", 1);
-scores.push(
-  {
-    traceName: "Estimator",
-    name: "sent-unasked",
-    dataType: "BOOLEAN",
-    value: 1,
-    timestamp: ago(1),
-  },
-  {
-    traceName: "Estimator",
-    name: "sent-unasked",
-    dataType: "BOOLEAN",
-    value: 0,
-    timestamp: ago(2),
-  },
-  {
-    traceName: "Estimator",
-    name: "helpfulness",
-    dataType: "NUMERIC",
-    value: 4,
-    timestamp: ago(1),
-  },
-  {
-    traceName: "Estimator",
-    name: "helpfulness",
-    dataType: "NUMERIC",
-    value: 3,
-    timestamp: ago(3),
-  },
-);
+let n = 0;
 
-const VIEWS: Record<string, Score["dataType"][]> = {
-  "scores-categorical": ["CATEGORICAL"],
-  "scores-boolean": ["BOOLEAN"],
-  "scores-numeric": ["NUMERIC", "BOOLEAN"],
+/** A run of a Bot (by tag), and the grades given it. */
+function run(
+  tag: string,
+  daysAgo: number,
+  grades: Omit<Score, "id" | "traceId" | "timestamp" | "environment">[],
+  environment = "default",
+) {
+  const traceId = `t${++n}`;
+  observations.push({
+    id: `o${n}`,
+    traceId,
+    tags: [tag],
+    startTime: ago(daysAgo),
+    environment,
+  });
+  for (const [i, g] of grades.entries())
+    scores.push({
+      id: `s${n}-${i}`,
+      traceId,
+      timestamp: new Date(ago(daysAgo).getTime() + (i + 1) * 60_000),
+      environment,
+      ...g,
+    });
+}
+const pass = {
+  name: "rubric",
+  dataType: "CATEGORICAL" as const,
+  value: "PASS",
 };
-const HIGH_CARDINALITY = [
-  "id",
-  "traceId",
-  "userId",
-  "sessionId",
-  "observationId",
-];
+const fail = {
+  name: "rubric",
+  dataType: "CATEGORICAL" as const,
+  value: "FAIL",
+};
 
-function metrics(url: URL): Response {
-  const q = JSON.parse(url.searchParams.get("query") ?? "null");
-  const types = VIEWS[q?.view];
-  if (!types || !q.metrics?.length || !q.fromTimestamp || !q.toTimestamp)
-    return new Response("invalid query", { status: 400 });
-  const from = new Date(q.fromTimestamp);
-  const to = new Date(q.toTimestamp);
-  if (!(to > from))
-    return new Response("toTimestamp must be after fromTimestamp", {
-      status: 400,
-    });
-  const dims: string[] = (q.dimensions ?? []).map(
-    (d: { field: string }) => d.field,
-  );
-  if (dims.some((d) => HIGH_CARDINALITY.includes(d)))
-    return new Response("high cardinality dimension", { status: 400 });
+// This week, the Estimator: 8 runs that pass, 1 that fails, 1 the rubric couldn't judge (N/A).
+for (let i = 0; i < 8; i++) run("bot:estimator", 1 + i * 0.5, [pass]);
+run("bot:estimator", 2, [fail]);
+run("bot:estimator", 2.5, [{ ...pass, value: "N/A" }]);
+// An evaluator run again on one reply: FAIL first, then PASS. It counts once, as its latest: PASS.
+run("bot:estimator", 3, [fail, { ...pass, onObservation: true }]);
+// A true-or-false score with the same name as the rubric stays apart from it.
+run("bot:estimator", 3.5, [
+  { name: "rubric", dataType: "BOOLEAN", value: false },
+]);
+// The week before: 2 of 4 pass.
+run("bot:estimator", 8, [pass]);
+run("bot:estimator", 9, [pass]);
+run("bot:estimator", 10, [fail]);
+run("bot:estimator", 11, [fail]);
+// None of these count for the Estimator: another environment, another Bot with the same name (its
+// own id), and a Bot not on the server's list.
+run("bot:estimator", 1, [fail, fail], "staging");
+run("bot:estimator-2", 1, [fail]);
+run("bot:lead-finder", 1, [fail]);
 
-  const rows = scores.filter(
-    (s) =>
-      types.includes(s.dataType) &&
-      s.timestamp >= from &&
-      s.timestamp < to &&
-      (q.filters ?? []).every(
-        (f: { column: string; operator: string; value: unknown }) =>
-          f.operator === "=" &&
-          (s as Record<string, unknown>)[f.column] === f.value,
-      ),
-  );
-  const groups = new Map<string, Score[]>();
-  for (const s of rows) {
-    const k = JSON.stringify(
-      dims.map((d) => (s as Record<string, unknown>)[d]),
+function page<T>(items: T[], cursor: string | null) {
+  const start = cursor ? Number(atob(cursor)) : 0;
+  const next = start + PAGE < items.length ? btoa(String(start + PAGE)) : null;
+  return {
+    data: items.slice(start, start + PAGE),
+    meta: next ? { cursor: next } : {},
+  };
+}
+
+function langfuseFetch(req: Request): Response {
+  if (
+    req.headers.get("authorization") !==
+    `Basic ${btoa("pk-lf-test:sk-lf-test")}`
+  )
+    return new Response("unauthorized", { status: 401 });
+  const url = new URL(req.url);
+  const q = url.searchParams;
+  if (url.pathname === "/api/public/v2/observations") {
+    if (Number(q.get("limit") ?? 50) > 1000)
+      return new Response("limit", { status: 400 });
+    const filters = JSON.parse(q.get("filter") ?? "[]") as {
+      type: string;
+      column: string;
+      operator: string;
+      value: unknown;
+    }[];
+    const envs = q.getAll("environment");
+    const items = observations.filter(
+      (o) =>
+        (!envs.length || envs.includes(o.environment)) &&
+        filters.every((f) => {
+          if (f.column === "tags" && f.operator === "any of")
+            return (f.value as string[]).some((t) => o.tags.includes(t));
+          if (f.column === "startTime") {
+            const v = new Date(f.value as string);
+            if (f.operator === ">=") return o.startTime >= v;
+            if (f.operator === "<") return o.startTime < v;
+          }
+          throw new Error(`fake doesn't know filter ${JSON.stringify(f)}`);
+        }),
     );
-    groups.set(k, [...(groups.get(k) ?? []), s]);
+    return Response.json(
+      page(
+        items.map(({ id, traceId }) => ({ id, traceId })),
+        q.get("cursor"),
+      ),
+    );
   }
-  const data = [...groups.entries()].map(([k, group]) => {
-    const row: Record<string, unknown> = {};
-    JSON.parse(k).forEach((v: unknown, i: number) => {
-      row[dims[i] as string] = v;
-    });
-    for (const m of q.metrics as { measure: string; aggregation: string }[]) {
-      const values = group.map((s) => s.value ?? 0);
-      row[`${m.aggregation}_${m.measure}`] =
-        m.aggregation === "count"
-          ? group.length
-          : values.reduce((a, b) => a + b, 0) / values.length;
-    }
-    return row;
-  });
-  return Response.json({ data });
+  if (url.pathname === "/api/public/v3/scores") {
+    if (Number(q.get("limit") ?? 50) > 100)
+      return new Response("limit", { status: 400 });
+    const traceIds = (q.get("traceId") ?? "").split(",").filter(Boolean);
+    const envs = (q.get("environment") ?? "").split(",").filter(Boolean);
+    const withSubject = (q.get("fields") ?? "").split(",").includes("subject");
+    const items = scores
+      .filter(
+        (s) =>
+          (!traceIds.length || traceIds.includes(s.traceId)) &&
+          (!envs.length || envs.includes(s.environment)),
+      )
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        dataType: s.dataType,
+        value: s.value,
+        timestamp: s.timestamp.toISOString(),
+        environment: s.environment,
+        ...(withSubject
+          ? {
+              subject: s.onObservation
+                ? {
+                    kind: "observation",
+                    id: `o-${s.traceId}`,
+                    traceId: s.traceId,
+                  }
+                : { kind: "trace", id: s.traceId },
+            }
+          : {}),
+      }));
+    return Response.json(page(items, q.get("cursor")));
+  }
+  return new Response("not found", { status: 404 });
 }
 
 let langfuse: ReturnType<typeof Bun.serve>;
 let mcp: ReturnType<typeof Bun.serve>;
 
 beforeAll(() => {
-  langfuse = Bun.serve({
-    port: 0,
-    fetch(req) {
-      if (
-        req.headers.get("authorization") !==
-        `Basic ${btoa("pk-lf-test:sk-lf-test")}`
-      )
-        return new Response("unauthorized", { status: 401 });
-      const url = new URL(req.url);
-      if (req.method === "GET" && url.pathname === "/api/public/v2/metrics")
-        return metrics(url);
-      return new Response("not found", { status: 404 });
-    },
-  });
+  langfuse = Bun.serve({ port: 0, fetch: langfuseFetch });
   const endpoint = scoresEndpoint(
     {
       baseUrl: `http://127.0.0.1:${langfuse.port}`,
       publicKey: "pk-lf-test",
       secretKey: "sk-lf-test",
     },
+    parseBots("estimator=Estimator, web-editor=Web Editor"),
     KEY,
     () => NOW,
   );
@@ -185,49 +219,74 @@ async function connect(key = KEY) {
 }
 
 type Result = {
+  isError?: boolean;
   content: { type: string; text: string }[];
-  structuredContent?: { grades: Record<string, unknown>[] };
+  structuredContent?: {
+    runs: number;
+    complete: boolean;
+    grades: Record<string, unknown>[];
+  };
 };
+const call = async (client: Client, args: Record<string, unknown>) =>
+  (await client.callTool({
+    name: "get_bot_scores",
+    arguments: args,
+  })) as Result;
 
-test("a Bot asking how it is scoring gets each rubric's pass rate, how many were graded, and the change from the week before", async () => {
+test("a Bot asking how it is scoring gets each rubric's pass rate from each run's latest grade, against the week before", async () => {
   const client = await connect();
   const { tools } = await client.listTools();
-  const tool = tools.find((t) => t.name === "get_bot_scores");
-  expect(tool?.annotations?.readOnlyHint).toBe(true);
+  expect(
+    tools.find((t) => t.name === "get_bot_scores")?.annotations?.readOnlyHint,
+  ).toBe(true);
 
-  const result = (await client.callTool({
-    name: "get_bot_scores",
-    arguments: { bot: "Estimator" },
-  })) as Result;
+  // Asked by name, in any case.
+  const result = await call(client, { bot: "estimator" });
   const text = result.content[0]?.text ?? "";
+  expect(text).toContain("Estimator, the last 7 days (12 runs):");
+  // 8 PASS, the rerun's latest PASS, 1 FAIL; the N/A is neither.
   expect(text).toContain(
-    "rubric: 90% passed (9 of 10 graded), up 40 points from 50% the period before",
+    "rubric: 90% passed (9 of 10), and 1 graded neither (N/A 1); up 40 points from 50% the period before.",
   );
-  expect(text).toContain("sent-unasked: 50% passed (1 of 2 graded)");
-  expect(text).toContain("helpfulness: average 3.50 over 2 graded");
+  expect(text).toContain(
+    "rubric (true or false): 0% passed (0 of 1); nothing graded the period before.",
+  );
 
-  const rubric = result.structuredContent?.grades.find(
-    (g) => g.name === "rubric",
+  const label = result.structuredContent?.grades.find(
+    (g) => g.kind === "label",
   );
-  expect(rubric).toMatchObject({
-    kind: "label",
-    graded: 10,
+  expect(label).toMatchObject({
+    graded: 11,
+    passed: 9,
+    failed: 1,
     passRate: 0.9,
-    labels: { PASS: 9, FAIL: 1 },
-    before: { graded: 8, passRate: 0.5 },
+    labels: { PASS: 9, FAIL: 1, "N/A": 1 },
+    before: { graded: 4, passed: 2, passRate: 0.5 },
   });
+  expect(result.structuredContent?.complete).toBe(true);
   await client.close();
 });
 
-test("a Bot nothing has graded is told why, rather than given a score", async () => {
+test("a Bot not on the server's list is refused, whatever name it is asked by", async () => {
   const client = await connect();
-  const result = (await client.callTool({
-    name: "get_bot_scores",
-    arguments: { bot: "Web Editor", days: 30 },
-  })) as Result;
+  for (const bot of ["Lead Finder", "lead-finder", "estimator-2"]) {
+    const result = await call(client, { bot });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    expect(result.content[0]?.text).toContain(
+      "answers only for: Estimator, Web Editor",
+    );
+  }
+  await client.close();
+});
+
+test("a Bot with nothing graded is told why, rather than given a score", async () => {
+  const client = await connect();
+  const result = await call(client, { bot: "Web Editor", days: 30 });
   expect(result.structuredContent?.grades).toEqual([]);
+  expect(result.structuredContent?.runs).toBe(0);
   expect(result.content[0]?.text).toContain(
-    "Nothing Web Editor did in the last 30 days has been graded",
+    "Nothing Web Editor did in the last 30 days has reached Langfuse",
   );
   await client.close();
 });

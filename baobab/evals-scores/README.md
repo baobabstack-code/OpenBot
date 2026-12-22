@@ -6,13 +6,15 @@ answers, for each rubric, the share that passed, how many were graded, and the c
 period before:
 
 ```text
-Estimator, the last 7 days:
-- rubric: 90% passed (9 of 10 graded), up 40 points from 50% the period before.
-- helpfulness: average 3.50 over 2 graded, against 3.10 the period before.
+Estimator, the last 7 days (12 runs):
+- rubric: 90% passed (9 of 10), and 1 graded neither (N/A 1); up 40 points from 50% the period before.
+- helpfulness (score): average 3.50 over 2 graded; 3.10 the period before.
 ```
 
-It reads only. It reads grades in one Langfuse project, so any Bot given the tool can ask about any
-Bot graded there: give it to the Bots of the person whose Bots the worker grades.
+It reads only, and it answers only for the Bots it is set up with (`EVALS_SCORES_BOTS`), found by
+their OpenBot id. A Bot given the tool can't read the grades of a Bot that isn't on that list,
+whatever name it asks with. Two Bots with the same name stay apart, and a renamed Bot keeps its
+history, because each run carries the tag `bot:<id>` the worker gives it.
 
 ## The tool
 
@@ -20,19 +22,28 @@ Bot graded there: give it to the Bots of the person whose Bots the worker grades
 
 | Argument | | |
 | --- | --- | --- |
-| `bot` | required | The Bot's name as OpenBot shows it, such as `Estimator`: the trace name the worker gives its runs. |
+| `bot` | required | The Bot's name as `EVALS_SCORES_BOTS` gives it, such as `Estimator`, or its id. Any case. |
 | `days` | 7 | How many days back, 1 to 90. The period before is the same length. |
 
-It answers text for the model, and the same figures as structured content. Grades are read by
-kind: labels such as PASS and FAIL (the rubrics in `baobab/evals-sync` use these; the pass rate
-counts PASS against FAIL), true or false (true is a pass), and numbers (the average). A Bot with
-nothing graded is told why rather than given a score: the worker isn't sending its runs, or no
-evaluator is set up for its name.
+It answers text for the model, and the same figures as structured content.
+
+- **Which runs:** the Bot's runs that started in the period, in the configured Langfuse
+  environment only, and every grade given them.
+- **Once per run:** each run counts once per evaluator, with its latest grade, so an evaluator run
+  again on the same reply doesn't count it twice.
+- **Kinds of grade:** labels such as PASS and FAIL (the rubrics in `baobab/evals-sync` use these;
+  the pass rate is PASS against PASS and FAIL, and any other label is counted as neither), true or
+  false (true is a pass), and numbers (the average). Two kinds with one name are kept apart.
+- **Nothing graded:** the Bot is told why rather than given a score: its runs haven't reached
+  Langfuse, or no evaluator is set up for it.
+- **Very busy Bots:** one answer reads at most 5,000 runs. Past that it says the figures cover
+  only part of the period.
 
 ## Run it
 
 ```sh
 EVALS_SCORES_KEY=$(openssl rand -base64 32) \
+EVALS_SCORES_BOTS="estimator=Estimator,lead-finder=Lead Finder" \
 LANGFUSE_BASE_URL=https://cloud.langfuse.com \
 LANGFUSE_PUBLIC_KEY=pk-lf-... \
 LANGFUSE_SECRET_KEY=sk-lf-... \
@@ -42,7 +53,9 @@ bun run --filter @baobab/evals-scores start
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `EVALS_SCORES_KEY` | required | The key OpenBot sends, at least 24 characters. |
+| `EVALS_SCORES_BOTS` | required | The Bots it answers for, as `id=Name`, comma separated: `estimator=Estimator,lead-finder=Lead Finder`. The id is the Bot's OpenBot id. |
 | `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | required | The Langfuse project the worker sends to. |
+| `LANGFUSE_ENVIRONMENT` | `default` | The Langfuse environment the worker sends to. Set it to the worker's `LANGFUSE_ENVIRONMENT` if that is set. |
 | `PORT` | `4610` | Where it listens. |
 | `HOST` | `127.0.0.1` | Which address it listens on. Set `0.0.0.0` behind your TLS proxy. |
 

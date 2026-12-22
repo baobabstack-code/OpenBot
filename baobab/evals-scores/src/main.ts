@@ -1,7 +1,7 @@
 /**
  * Serves get_bot_scores over MCP at /mcp. Configuration is environment only; see ../README.md.
  */
-import { scoresEndpoint } from "./server";
+import { parseBots, scoresEndpoint } from "./server";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -19,13 +19,23 @@ if (key.length < 24) {
   );
   process.exit(1);
 }
+// The Bots it answers for, by OpenBot id, and the name each is shown as: id=Name, comma separated.
+const bots = parseBots(required("EVALS_SCORES_BOTS"));
+if (bots.size === 0) {
+  console.error(
+    "evals-scores: EVALS_SCORES_BOTS names no Bot. Write them as id=Name, comma separated.",
+  );
+  process.exit(1);
+}
 const port = Number(process.env.PORT || 4610);
 const endpoint = scoresEndpoint(
   {
     baseUrl: required("LANGFUSE_BASE_URL"),
     publicKey: required("LANGFUSE_PUBLIC_KEY"),
     secretKey: required("LANGFUSE_SECRET_KEY"),
+    environment: process.env.LANGFUSE_ENVIRONMENT || undefined,
   },
+  bots,
   key,
 );
 

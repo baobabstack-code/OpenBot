@@ -32,6 +32,7 @@ This comes from a small MCP server, `baobab/evals-scores`, with one read-only to
 2. In **Apps**, choose **Add custom MCP**, give its address, and paste its key when OpenBot asks.
 3. On each Bot's **Apps**, give it `get_bot_scores`.
 
-Any Bot given the tool, built in or connected over AG-UI, can use it. It can ask about any Bot
-graded in the same Langfuse project, so give it to the Bots of the person whose Bots are graded.
+Any Bot given the tool, built in or connected over AG-UI, can use it. It answers only for the Bots
+it is set up with, by their OpenBot id, so a Bot can't read the grades of a Bot that isn't on its
+list. Each reply counts once per rubric, with its latest grade.
 Setup details: [baobab/evals-scores/README.md](../baobab/evals-scores/README.md).
