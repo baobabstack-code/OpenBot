@@ -10,7 +10,8 @@
     "extension",
     "management-agent",
     "tokens",
-    "baobab/evals-sync"
+    "baobab/evals-sync",
+    "baobab/evals-scores"
   ],
   "scripts": {
     "build": "bun run generate:app-config && bun run --filter '*' build",

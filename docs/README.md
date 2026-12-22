@@ -15,7 +15,7 @@ Start with [How OpenBot works](how-openbot-works.md): what a Bot has, and where 
 - [The API spec](../api/README.md): the REST API in OpenAPI and the live channels in AsyncAPI, the client generated from them, and how to change them.
 - [API versions and compatibility](api-versioning.md): what counts as breaking, deprecation, the 12-month support window, minimum app versions, the launcher contract, the security floor, and what CI stops.
 - [Small-business Bots](small-business-bots.md): Baobab Stack's package of nine Bots that each do one job (quotes, prospects, direct mail, articles, ads, website changes, demo videos, report answers and account timing), each drafting for you to check and send, and how to turn the package on.
-- [Evals](evals.md): Baobab Stack grades your Bots' replies against rubrics you write, in Langfuse, through the `baobab/evals-sync` worker: what is graded, where you see it, and where the data goes.
+- [Evals](evals.md): Baobab Stack grades your Bots' replies against rubrics you write, in Langfuse, through the `baobab/evals-sync` worker: what is graded, where you see it, where the data goes, and asking a Bot how it's scoring.
 - [Bots](coworkers.md): durable Bot profiles, conversations, visibility, deletion, and external AG-UI registration.
 - [Connect your agent's framework](agent-frameworks.md): the few lines a LangGraph, Pydantic AI, Mastra, CrewAI, Claude Agent SDK, Agno, CopilotKit, AWS Strands or A2A agent needs so its model is told the Bot's role and tool guidance.
 - [Approvals](approvals.md): which actions a Bot asks before, the order that decides it, what an admin can close, a Bot's Connectors in Bot admin (Allowed, Ask first or Off per action), and app requests.
