@@ -33,6 +33,8 @@ function change(
 const UNAVAILABLE: Record<string, string> = {
   BOT_ADMIN_OFF: "Not available: this OpenBot doesn't offer Bot Admin",
   PERMISSION_DENIED: "Not available to this key",
+  RATE_LIMITED: "Not read: OpenBot asked to slow down. Reload in a minute",
+  ERROR: "Couldn't read it this time. Reload to try again",
 };
 
 function usageCells(u: UsageCell): string {
@@ -50,8 +52,13 @@ function qualityCell(q: QualityCell | undefined): string {
   if (!q) return `<td class="muted" data-l="Pass rate">Not set up</td>`;
   if ("error" in q)
     return `<td class="muted" data-l="Pass rate" title="${esc(q.error)}">Couldn't read Langfuse</td>`;
-  if ("graded" in q)
-    return `<td class="muted" data-l="Pass rate">${q.runs ? `${q.runs} runs, none graded` : "Nothing graded"}</td>`;
+  const partial = q.complete ? "" : " (partial)";
+  if ("graded" in q && q.graded > 0)
+    return `<td class="muted" data-l="Pass rate">${q.graded} graded, none pass or fail${partial}</td>`;
+  if ("runs" in q)
+    return `<td class="muted" data-l="Pass rate">${q.runs ? `${q.runs} runs, none graded` : "Nothing graded"}${partial}</td>`;
+  if (!("passRate" in q))
+    return `<td class="muted" data-l="Pass rate">Nothing graded</td>`;
   const before =
     q.previousPassRate === null
       ? "nothing graded before"
@@ -62,7 +69,7 @@ function qualityCell(q: QualityCell | undefined): string {
             : `${d > 0 ? "up" : "down"} ${Math.abs(d)} points from ${pct(q.previousPassRate)}`;
         })();
   const cls = q.passRate < 0.8 ? ' class="bad"' : "";
-  return `<td data-l="Pass rate"><strong${cls}>${pct(q.passRate)} passed</strong> of ${q.decided}${q.complete ? "" : " (partial)"}<small>${esc(before)}</small></td>`;
+  return `<td data-l="Pass rate"><strong${cls}>${pct(q.passRate)} passed</strong> of ${q.decided}${partial}<small>${esc(before)}</small></td>`;
 }
 
 function link(base: string | undefined, path: string, text: string): string {
@@ -72,7 +79,9 @@ function link(base: string | undefined, path: string, text: string): string {
 function fact(f: Fact, base: string | undefined): string {
   const where = f.conversationId
     ? `/channel/${encodeURIComponent(f.conversationId)}`
-    : null;
+    : f.kind === "connection_broken"
+      ? "/connections"
+      : null;
   const title = where ? link(base, where, f.title) : esc(f.title);
   return `<li>${title}${f.detail ? ` <span class="muted">${esc(f.detail)}</span>` : ""}</li>`;
 }
@@ -94,24 +103,30 @@ export function renderFleet(f: Fleet, openbotUrl?: string): string {
   let runs = 0;
   let failed = 0;
   let spend = 0;
-  let usageKnown = false;
+  let usageKnown = 0;
   for (const r of f.rows)
     if ("runs" in r.usage) {
-      usageKnown = true;
+      usageKnown++;
       runs += r.usage.runs;
       failed += r.usage.failed;
       spend += r.usage.spendUsd;
     }
   const waiting =
     f.rows.reduce((n, r) => n + r.approvals + r.issues.length, 0) +
-    f.other.length;
+    f.other.facts.length +
+    f.other.approvals.reduce((n, a) => n + a.count, 0);
+  // Totals over only the Bots whose usage could be read say so.
+  const of =
+    usageKnown < f.rows.length
+      ? ` (${usageKnown} of ${f.rows.length} Bots)`
+      : "";
 
   const figures = [
     ["Bots", String(f.rows.length)],
     ...(usageKnown
       ? [
-          ["Runs", `${runs}${failed ? ` (${failed} failed)` : ""}`],
-          ["Estimated spend", usd(spend)],
+          [`Runs${of}`, `${runs}${failed ? ` (${failed} failed)` : ""}`],
+          [`Estimated spend${of}`, usd(spend)],
         ]
       : []),
     ["Waiting on you", String(waiting)],
@@ -140,8 +155,15 @@ export function renderFleet(f: Fleet, openbotUrl?: string): string {
     )
     .join("");
 
-  const other = f.other.length
-    ? `<section aria-labelledby="other"><h2 id="other">Also waiting on you</h2><ul>${f.other.map((x) => fact(x, base)).join("")}</ul></section>`
+  const otherItems = [
+    ...f.other.approvals.map(
+      (a) =>
+        `<li>${link(base, `/bots/${encodeURIComponent(a.botId)}/approvals`, `${a.count} approval${a.count === 1 ? "" : "s"} waiting on you`)} <span class="muted">for ${esc(a.botName)}, a Bot you don't own</span></li>`,
+    ),
+    ...f.other.facts.map((x) => fact(x, base)),
+  ];
+  const other = otherItems.length
+    ? `<section aria-labelledby="other"><h2 id="other">Also waiting on you</h2><ul>${otherItems.join("")}</ul></section>`
     : "";
 
   return `<!DOCTYPE html>

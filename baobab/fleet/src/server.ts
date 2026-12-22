@@ -29,7 +29,9 @@ function allowed(req: Request, password: string): boolean {
 }
 
 export function fleetHandler(config: FleetServerConfig) {
-  const cache = new Map<Days, { at: number; page: Fleet }>();
+  // One read per period at a time: requests that overlap share it, and it is kept for a minute.
+  // A read that fails isn't kept, so the next request tries again.
+  const cache = new Map<Days, { at: number; page: Promise<Fleet> }>();
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     if (url.pathname === "/healthz") return new Response("ok");
@@ -46,23 +48,29 @@ export function fleetHandler(config: FleetServerConfig) {
     const now = config.now?.() ?? new Date();
     let held = cache.get(days);
     if (!held || now.getTime() - held.at > (config.cacheMs ?? 60_000)) {
-      try {
-        held = {
-          at: now.getTime(),
-          page: await fleet(config.openbot, config.langfuse, days, now),
-        };
-        cache.set(days, held);
-      } catch (e) {
-        return new Response(
-          `Couldn't read OpenBot: ${e instanceof Error ? e.message : String(e)}`,
-          {
-            status: 502,
-            headers: { "content-type": "text/plain; charset=utf-8" },
-          },
-        );
-      }
+      const entry = {
+        at: now.getTime(),
+        page: fleet(config.openbot, config.langfuse, days, now),
+      };
+      entry.page.catch(() => {
+        if (cache.get(days) === entry) cache.delete(days);
+      });
+      cache.set(days, entry);
+      held = entry;
     }
-    return new Response(renderFleet(held.page, config.openbotUrl), {
+    let page: Fleet;
+    try {
+      page = await held.page;
+    } catch (e) {
+      return new Response(
+        `Couldn't read OpenBot: ${e instanceof Error ? e.message : String(e)}`,
+        {
+          status: 502,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        },
+      );
+    }
+    return new Response(renderFleet(page, config.openbotUrl), {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "private, no-store",

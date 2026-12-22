@@ -10,11 +10,15 @@ need you come first.
   failed, stalled or waiting for you, such as a task that needs your input or a routine that
   failed. Each one links to where you deal with it in OpenBot. Something waiting on you that isn't
   about one Bot, such as an app whose connection broke, is listed under the table.
-- **Pass rate** comes from Langfuse, the same figures a Bot gives when you ask it how it's scoring
-  (see [Evals](evals.md)). Without Langfuse set up, the column says so.
+- **Pass rate** comes from Langfuse (see [Evals](evals.md)): the share of replies that passed,
+  each reply counted once however many rubrics graded it. Without Langfuse set up, the column says
+  so.
+- **If a figure couldn't be read**, its cell says why and the rest of the page is shown. Totals say
+  how many Bots they cover when that isn't all of them.
 - **Runs and spend** need an OpenBot that offers Bot Admin. Where it doesn't, those columns say so
   and the rest of the page still works.
 
-It shows one person's Bots: whoever made the API key it runs with. It runs as a small service of
+It shows the Bots one person owns now, hidden ones included: whoever made the API key it runs
+with. An approval waiting on them for a Bot they don't own is listed under the table. It runs as a small service of
 its own, `baobab/fleet`, behind your TLS proxy and its own password. To set it up, follow
 [baobab/fleet/README.md](../baobab/fleet/README.md).

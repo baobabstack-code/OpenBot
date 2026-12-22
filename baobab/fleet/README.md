@@ -8,20 +8,27 @@ need you are at the top.
 | --- | --- |
 | **Runs** | OpenBot: runs that started in the period, how many failed, and the change from the period before. |
 | **Estimated spend** | OpenBot: what the runs cost at each model's list price. An estimate; what a provider bills can differ. |
-| **Pass rate** | Langfuse: the share of graded replies that passed your rubrics (PASS against PASS and FAIL, true against false), each reply counted once with its latest grade. Read the same way as `get_bot_scores` (`baobab/evals-scores`). |
-| **Waiting or stuck** | OpenBot: the approvals waiting on you, and what your Chief of Staff sees failed, stalled or waiting for you (tasks, hand-offs, routines). A finished task isn't listed. |
+| **Pass rate** | Langfuse: the share of graded replies that passed your rubrics. Each reply counts once however many rubrics graded it: it fails if any rubric failed it, and each rubric's latest grade is the one that counts. A Bot graded only with numbers or other labels says so rather than showing a rate. Read over the same UTC days as runs and spend. |
+| **Waiting or stuck** | OpenBot: the approvals waiting on you, and what your Chief of Staff sees failed, stalled or waiting for you (tasks, hand-offs, routines). Each approval counts once; a finished task isn't listed. |
 
-Above the table: how many Bots, their runs and spend, and everything waiting on you. Below it, what
-is waiting on you that isn't about one Bot, such as an app whose connection broke. Each Bot, each
-conversation and each Bot's approvals links into OpenBot.
+Above the table: how many Bots, their runs and spend, and everything waiting on you. Where some
+Bots' usage couldn't be read, the totals say how many Bots they cover. Below the table, what is
+waiting on you that isn't about one of your Bots: an approval for a Bot you don't own, or an app
+whose connection broke (linking to Apps). Each Bot, each conversation and each Bot's approvals
+links into OpenBot.
 
-It reads as one person, whoever made the API key it holds: their own Bots only.
+It reads as one person, whoever made the API key it holds: the Bots they own now, hidden ones
+included. A Bot someone handed to them is theirs; one they made and handed on isn't. (Where
+OpenBot doesn't offer Bot Admin, ownership can't be handed on, so the Bots they made are theirs.)
+
+- **One Bot can't break the page.** If one Bot's usage can't be read (an error, or OpenBot asking
+  to slow down), its row says so and the rest is shown. Bots are read four at a time.
 
 - **Runs and spend need Bot Admin.** OpenBot gives a Bot's usage to its owner only where it offers
   Bot Admin. Elsewhere those columns say so, and the rest of the page still works.
 - **Pass rate needs Langfuse.** Without `LANGFUSE_BASE_URL` the column says "Not set up".
-- **A minute old at most.** Each period is read at most once a minute; reload after that for new
-  figures.
+- **A minute old at most.** Each period is read at most once a minute, and reloads that overlap
+  share one read; reload after that for new figures.
 
 ## Run it
 
