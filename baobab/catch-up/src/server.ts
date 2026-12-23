@@ -1,7 +1,7 @@
 /**
  * The catch-up page over HTTP, behind a password. Asking for a catch-up is a form post with the
- * page's token, from the page's own origin; it writes the catch-ups asked for, then sends the
- * browser back to the page, where they're shown.
+ * page's token, from the page's own origin; it writes the catch-ups asked for, a few at a time, then
+ * sends the browser back to the page, where they're shown.
  */
 import { CatchUp } from "./catchup";
 import type { OpenBot } from "./openbot";
@@ -21,10 +21,30 @@ export type CatchUpServerConfig = {
   openbotUrl?: string;
   /** Where people open this page, when a proxy forwards to it from another address. */
   publicUrl?: string;
+  /** How long a press waits for its catch-ups before sending the browser back. */
+  pressDeadlineMs?: number;
 };
+
+/** Catch-ups written at once for one press. */
+const AT_ONCE = 3;
+
+const NOTICES: Record<string, string> = {
+  writing:
+    "Some catch-ups are still being written. Reload in a minute to see them.",
+  unreadable:
+    "Couldn't read your conversations from OpenBot, so nothing was written. Try again.",
+};
+
+const html = (body: string, status = 200) =>
+  new Response(body, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", ...SECURITY },
+  });
 
 export function catchUpHandler(config: CatchUpServerConfig) {
   const csrf = formToken();
+  const deadline = config.pressDeadlineMs ?? 200_000;
+
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     if (url.pathname === "/healthz") return new Response("ok");
@@ -37,49 +57,67 @@ export function catchUpHandler(config: CatchUpServerConfig) {
           status: 403,
         });
       const asked = new Set(form.getAll("id").map(String));
-      const [unread, me, botNames] = await Promise.all([
-        config.catchUp.unread(),
-        config.openbot.myId().catch(() => null),
-        config.openbot.botNames(),
-      ]);
+      const back = (location: string) =>
+        new Response(null, { status: 303, headers: { location, ...SECURITY } });
+      let unread: Awaited<ReturnType<CatchUp["unread"]>>;
+      let botNames: Map<string, string>;
+      let me: string | null;
+      try {
+        [unread, botNames, me] = await Promise.all([
+          config.catchUp.unread(),
+          config.openbot.botNames(),
+          config.openbot.myId().catch(() => null),
+        ]);
+      } catch (e) {
+        console.error(
+          `catch-up: reading conversations for a press failed: ${e instanceof Error ? e.message : e}`,
+        );
+        return back("/?notice=unreadable");
+      }
       // Only conversations the person has unread now, at most MAX_ALL in one press.
       const targets = unread.items
         .filter((u) => asked.has(u.conversation.id))
         .slice(0, MAX_ALL);
-      for (const t of targets)
-        await config.catchUp.write(t.conversation, me, botNames);
+      // A few at a time; whatever isn't done by the deadline carries on and shows on reload.
+      let next = 0;
+      const work = Promise.all(
+        Array.from({ length: Math.min(AT_ONCE, targets.length) }, async () => {
+          while (next < targets.length) {
+            const t = targets[next++];
+            if (t) await config.catchUp.write(t.conversation, me, botNames);
+          }
+        }),
+      ).then(() => true);
+      const finished = await Promise.race([
+        work,
+        new Promise<false>((r) => setTimeout(() => r(false), deadline)),
+      ]);
       const first = targets[0]?.conversation.id;
-      return new Response(null, {
-        status: 303,
-        headers: {
-          location:
-            first && targets.length === 1
-              ? `/#c-${encodeURIComponent(first)}`
-              : "/",
-          ...SECURITY,
-        },
-      });
+      if (!finished) return back("/?notice=writing");
+      return back(
+        first && targets.length === 1
+          ? `/#c-${encodeURIComponent(first)}`
+          : "/",
+      );
     }
 
     if (url.pathname !== "/" || req.method !== "GET")
       return new Response("Not found", { status: 404 });
 
+    const notice = NOTICES[url.searchParams.get("notice") ?? ""];
     try {
       const [unread, botNames] = await Promise.all([
         config.catchUp.unread(),
         config.openbot.botNames(),
       ]);
-      return new Response(
-        renderPage({ ...unread, botNames }, csrf, config.openbotUrl),
-        {
-          headers: { "content-type": "text/html; charset=utf-8", ...SECURITY },
-        },
+      return html(
+        renderPage({ ...unread, botNames, notice }, csrf, config.openbotUrl),
       );
     } catch (e) {
       console.error(
         `catch-up: reading conversations failed: ${e instanceof Error ? e.message : e}`,
       );
-      return new Response(
+      return html(
         renderPage(
           {
             items: [],
@@ -91,10 +129,7 @@ export function catchUpHandler(config: CatchUpServerConfig) {
           csrf,
           config.openbotUrl,
         ),
-        {
-          status: 502,
-          headers: { "content-type": "text/html; charset=utf-8", ...SECURITY },
-        },
+        502,
       );
     }
   };

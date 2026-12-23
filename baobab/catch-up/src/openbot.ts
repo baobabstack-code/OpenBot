@@ -24,8 +24,17 @@ export type Message = z.infer<
 >["messages"][number];
 
 const MAX_PAGES = 20;
-/** Most messages one catch-up reads: past this it covers the newest and says so. */
+/** Most messages one catch-up covers, counting only what people and Bots wrote: the newest. */
 export const MAX_MESSAGES = 300;
+
+/** A reply in one of these won't change. */
+const FINAL = new Set(["completed", "failed", "stopped"]);
+
+/** What a catch-up is made from: something a person or a Bot wrote, or sent as files. */
+const worthReading = (m: Message) =>
+  (m.role === "person" || m.role === "bot") &&
+  FINAL.has(m.status) &&
+  (m.text.trim() !== "" || (m.files?.length ?? 0) > 0);
 
 export class OpenBot {
   readonly #base: string;
@@ -123,52 +132,104 @@ export class OpenBot {
   }
 
   /**
-   * What was said in a conversation since the person last read it, oldest first, up to
-   * MAX_MESSAGES of the newest. A conversation they never read gives its newest messages.
+   * One exchange's messages, newest first, page by page, until `stop` says a message is read or the
+   * history ends. A shared conversation, or one with several Bots, is read whole, without a botId;
+   * if OpenBot refuses that for one with several Bots, each Bot's exchange is read and merged.
    */
-  async sinceLastRead(
+  async #newest(
     c: Conversation,
-  ): Promise<{ messages: Message[]; complete: boolean }> {
-    // A shared conversation, or one with several Bots, answers its whole transcript without a
-    // botId; any other answers the person's exchange with its one Bot.
-    const botId =
-      c.shared === true || c.botIds.length > 1 ? undefined : c.botIds[0];
-    const lastRead = c.lastReadAt ? new Date(c.lastReadAt) : null;
-    const newestFirst: Message[] = [];
-    let cursor: string | undefined;
-    let complete = false;
-    for (let n = 0; n < MAX_PAGES; n++) {
-      const page = await this.#read(
-        "listConversationMessages",
-        `/conversations/${encodeURIComponent(c.id)}/messages`,
-        ListConversationMessagesResponse,
-        { botId, limit: "100", cursor },
-      );
-      for (const m of page.messages) {
-        const at = m.createdAt ? new Date(m.createdAt) : null;
-        if (
-          m.id === c.lastReadMessageId ||
-          (lastRead && at && at <= lastRead)
-        ) {
-          complete = true;
-          break;
+    stop: (m: Message) => boolean,
+  ): Promise<{ newestFirst: Message[]; reachedRead: boolean }> {
+    const readOne = async (botId: string | undefined) => {
+      const out: Message[] = [];
+      let cursor: string | undefined;
+      let kept = 0;
+      for (let n = 0; n < MAX_PAGES; n++) {
+        const page = await this.#read(
+          "listConversationMessages",
+          `/conversations/${encodeURIComponent(c.id)}/messages`,
+          ListConversationMessagesResponse,
+          { botId, limit: "100", cursor },
+        );
+        for (const m of page.messages) {
+          if (stop(m)) return { out, reachedRead: true };
+          out.push(m);
+          if (worthReading(m)) kept++;
         }
-        newestFirst.push(m);
+        if (!page.nextCursor) return { out, reachedRead: true };
+        // Enough of what people and Bots wrote; older messages wouldn't be covered.
+        if (kept >= MAX_MESSAGES) return { out, reachedRead: false };
+        cursor = page.nextCursor;
       }
-      if (complete || !page.nextCursor) {
-        complete = complete || !page.nextCursor;
-        break;
-      }
-      if (newestFirst.length >= MAX_MESSAGES) break;
-      cursor = page.nextCursor;
+      return { out, reachedRead: false };
+    };
+    const whole = c.shared === true || c.botIds.length > 1;
+    if (!whole) {
+      const r = await readOne(c.botIds[0]);
+      return { newestFirst: r.out, reachedRead: r.reachedRead };
     }
-    const kept = newestFirst
-      .filter((m) => (m.role === "person" || m.role === "bot") && m.text.trim())
-      .slice(0, MAX_MESSAGES)
-      .reverse();
+    try {
+      const r = await readOne(undefined);
+      return { newestFirst: r.out, reachedRead: r.reachedRead };
+    } catch (e) {
+      if (c.shared === true || !(e instanceof OpenBotError && e.status === 400))
+        throw e;
+    }
+    const parts = await Promise.all(c.botIds.map((id) => readOne(id)));
+    const merged = parts
+      .flatMap((p) => p.out)
+      .filter((m, i, all) => all.findIndex((x) => x.id === m.id) === i)
+      .sort(
+        (a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""),
+      );
     return {
-      messages: kept,
-      complete: complete && newestFirst.length <= MAX_MESSAGES,
+      newestFirst: merged,
+      reachedRead: parts.every((p) => p.reachedRead),
+    };
+  }
+
+  /**
+   * What was said in a conversation since the person last read it, oldest first: up to
+   * MAX_MESSAGES of the newest messages people and Bots wrote (or sent files in), finished replies
+   * only. `signature` changes whenever any of that changes, a reply finishing included.
+   *
+   * The read boundary is the last message the person read, by id, when OpenBot names one. Only
+   * without it is it their last-read time: then a message at that very time counts as unread, and
+   * one with no time can't be placed, so it is left out and the catch-up is marked partial.
+   */
+  async sinceLastRead(c: Conversation): Promise<{
+    messages: Message[];
+    complete: boolean;
+    signature: string;
+  }> {
+    const byId = c.lastReadMessageId ?? null;
+    const lastRead = c.lastReadAt ? new Date(c.lastReadAt) : null;
+    let unplaceable = false;
+    const stop = (m: Message) => {
+      if (byId) return m.id === byId;
+      if (!lastRead) return false;
+      if (!m.createdAt) return false;
+      return new Date(m.createdAt) < lastRead;
+    };
+    const { newestFirst, reachedRead } = await this.#newest(c, stop);
+    const unread = newestFirst.filter((m) => {
+      if (!byId && lastRead && !m.createdAt) {
+        unplaceable = true;
+        return false;
+      }
+      return true;
+    });
+    const kept = unread.filter(worthReading);
+    const covered = kept.slice(0, MAX_MESSAGES).reverse();
+    const signature = unread
+      .map(
+        (m) => `${m.id}:${m.status}:${m.text.length}:${m.files?.length ?? 0}`,
+      )
+      .join(",");
+    return {
+      messages: covered,
+      complete: reachedRead && !unplaceable && kept.length <= MAX_MESSAGES,
+      signature,
     };
   }
 }

@@ -11,6 +11,8 @@ export type Page = {
   botNames: Map<string, string>;
   /** Null when OpenBot couldn't be read, with why. */
   error?: string;
+  /** A line about the last press, such as catch-ups still being written. */
+  notice?: string;
 };
 
 const MAX_ALL = 10;
@@ -46,7 +48,7 @@ export function renderPage(p: Page, csrf: string, openbotUrl?: string): string {
       const last = c.lastMessage
         ? `<p class="last"><span class="muted">Last:</span> ${esc(c.lastMessage.length > 220 ? `${c.lastMessage.slice(0, 220)}…` : c.lastMessage)}</p>`
         : "";
-      return `<li id="c-${esc(c.id)}"><h3>${esc(title)}</h3><p class="muted">${c.shared ? "Shared conversation · " : ""}${esc(bots)} · last message ${esc(when(c.lastMessageAt))}.${open}</p>${last}${catchUp ? catchUpBlock(catchUp) : form([c.id], "Catch me up")}</li>`;
+      return `<li id="c-${esc(c.id)}"><h3>${esc(title)}</h3><p class="muted">${c.shared ? "Shared conversation · " : ""}${esc(bots)} · last message ${esc(when(c.lastMessageAt))}.${open}</p>${last}${catchUp ? catchUpBlock(catchUp) : ""}${!catchUp ? form([c.id], "Catch me up") : "error" in catchUp ? form([c.id], "Try again") : ""}</li>`;
     })
     .join("");
 
@@ -61,6 +63,9 @@ export function renderPage(p: Page, csrf: string, openbotUrl?: string): string {
         )
       : "";
 
+  const notice = p.notice
+    ? `<p class="error" role="status">${esc(p.notice)}</p>`
+    : "";
   const body = p.error
     ? `<p class="error">${esc(p.error)}</p>`
     : p.items.length
@@ -99,6 +104,7 @@ ul.convs>li{padding:16px 0;border-bottom:1px solid var(--rule)}
 <main>
 <h1>Catch up</h1>
 <p class="lede">Every conversation with something you haven't read, newest first. Press Catch me up for what happened, what was decided and what's waiting on you. Only you see this page, and reading it doesn't mark anything read in OpenBot.</p>
+${notice}
 ${p.complete ? "" : `<p class="muted">You have more conversations than one page reads, so some may be missing.</p>`}
 ${body}
 </main>
