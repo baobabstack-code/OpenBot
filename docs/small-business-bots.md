@@ -57,6 +57,28 @@ draft a quote." That makes a routine that wakes on new email (see [Routines](rou
 The Estimator never prices from what similar work usually costs. It uses only your list, because
 a price it guesses is a price you might have to honour.
 
+## Make one from the Templates tab
+
+Every role is also a template. To make one without loading the package:
+
+1. Go to **Bots** and choose the **Templates** tab.
+2. Find the role: search for it, or choose **Sales**, **Marketing**, **Writing**, **Engineering**
+   or **Analytics**.
+3. Open its card to see what it does, what it needs and what to ask it, then choose **Use template**.
+4. Change the name or instructions if you want to, and choose **Create Bot**.
+
+The Bot gets the role's instructions and its own job skill, such as **Draft a quote** for the
+Estimator. On a deployment that runs the package, that is the package's own skill, with the apps it
+names; elsewhere it is saved as your own skill, naming no apps, so it uses whatever you grant the
+Bot. It doesn't get **Plan my work**, **Plan first**, **Research the public web** or **Find a
+document**, which the package's Bots carry: add them on the Bot's **Skills** page if you want them. Then connect and grant what it needs on
+**Apps**, as the card's "What it needs" says.
+
+The nine templates are part of the app this repository builds, which `bash scripts/start.sh`
+serves. A deployment that runs CopilotKit's prebuilt app image shows only that image's templates.
+A Bot asked to make a Bot "from a template" also works from the server's list, which doesn't have
+these nine yet: make them on the Templates tab instead.
+
 ## Turn the package on
 
 The package is for a deployment you run from this repository with Docker Compose.

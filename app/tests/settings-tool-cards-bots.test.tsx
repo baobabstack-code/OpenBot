@@ -3,6 +3,7 @@ import type { Message } from "@ag-ui/core";
 import { CopilotKitProvider } from "@copilotkit/react-core/v2";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { APPROVAL_CHOICES } from "@openbot/shared/approval-choices";
+import { BOT_TEMPLATES } from "@openbot/shared/bot-templates";
 import { approvalPhrase } from "@openbot/shared/tool-name";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -364,7 +365,7 @@ test("a Bot from a template: the templates as the Templates tab lists them, and 
   const [read, made, unknown] = cards.map((card) => within(card));
   // Every template, each opening its details on the Templates tab.
   const listed = read?.getByRole("list", { name: "Templates" });
-  expect(listed?.querySelectorAll("li").length).toBe(5);
+  expect(listed?.querySelectorAll("li").length).toBe(BOT_TEMPLATES.length);
   expect(
     read?.getByTestId("template-row-plan-my-day").getAttribute("href"),
   ).toBe("/bots/templates/plan-my-day");

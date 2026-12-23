@@ -2,6 +2,7 @@ import { BUSINESS_INTELLIGENCE_TEMPLATE } from "./bot-templates/business-intelli
 import { DEEP_RESEARCH_TEMPLATE } from "./bot-templates/deep-research";
 import { MEETING_BRIEFING_TEMPLATE } from "./bot-templates/meeting-briefing";
 import { PLAN_MY_DAY_TEMPLATE } from "./bot-templates/plan-my-day";
+import { SMALL_BUSINESS_TEMPLATES } from "./bot-templates/small-business";
 import { STATUS_UPDATE_TEMPLATE } from "./bot-templates/status-update";
 
 /**
@@ -95,6 +96,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
   MEETING_BRIEFING_TEMPLATE,
   STATUS_UPDATE_TEMPLATE,
   DEEP_RESEARCH_TEMPLATE,
+  ...SMALL_BUSINESS_TEMPLATES,
 ];
 
 /** The template with this id, or undefined. */
