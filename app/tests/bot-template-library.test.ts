@@ -42,6 +42,7 @@ test("a search matches the name, the summary, the category and the example quest
   // The category's own name.
   expect(ids(matchingTemplates(BOT_TEMPLATES, "analytics", null))).toEqual([
     "business-intelligence",
+    "data-analyst",
   ]);
   expect(matchingTemplates(BOT_TEMPLATES, "zzz-no-such-thing", null)).toEqual(
     [],
