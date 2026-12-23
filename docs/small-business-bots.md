@@ -22,7 +22,8 @@ The Estimator registers when the deployment starts. The other eight are in
 `examples/small-business/catalog/`; copy the ones you want into `examples/small-business/agents/`
 and restart (see below).
 
-Each of them can also plan its own standing work: type `/plan-my-work`, and it proposes the routines
+Each of them can plan a single request before acting: type `/plan-first` with it, and it posts a
+plan and waits for your go-ahead (see [Plan first](plan-first.md)). Each of them can also plan its own standing work: type `/plan-my-work`, and it proposes the routines
 and checks it could take on and sets up only the ones you choose (see
 [New Bots plan their own work](self-planning.md)).
 

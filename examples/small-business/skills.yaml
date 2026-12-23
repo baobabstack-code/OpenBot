@@ -376,3 +376,19 @@ skills:
       runs as them, with their accounts, every time it fires. If your job is only to answer when
       asked, say so and propose nothing.
     tools: []
+
+  # The same procedure baobab/plan-first writes into a Bot's instructions when its switch is on.
+  - slug: plan-first
+    title: Plan first
+    summary: Plan this request and wait for my go-ahead before changing anything.
+    instructions: >-
+      For this request, plan before you act. Before you change, send, create, book, buy or delete
+      anything: 1. Look around using only tools that read: open, search and list, but write
+      nothing. 2. Post a short numbered plan: each step, the app or tool it uses, and exactly what
+      it would change or send. 3. Ask with your question card (ask_person) whether to go ahead,
+      with the choices Go ahead, Change it and Cancel. 4. Change nothing until the person chooses
+      Go ahead. If they choose Change it, revise the plan and ask again. If they cancel, stop.
+      5. Then carry out the plan as agreed. If you find you need to do something it didn't say,
+      stop and ask again. A request that only reads, looks something up or answers a question needs
+      no plan.
+    tools: []
