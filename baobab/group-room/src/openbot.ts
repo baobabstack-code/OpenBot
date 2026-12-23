@@ -9,6 +9,7 @@
 import type { z } from "zod";
 import { ListBotsResponse } from "../../../app/src/lib/api/generated/bots/bots.zod";
 import {
+  GetConversationResponse,
   ListConversationMembersResponse,
   ListConversationMessagesResponse,
   ListConversationsResponse,
@@ -23,6 +24,14 @@ export { OpenBotError };
 export type Conversation = z.infer<
   typeof ListConversationsResponse
 >["conversations"][number];
+export type Room = z.infer<typeof GetConversationResponse>["conversation"];
+
+/**
+ * Whether the person may write in a shared conversation. OpenBot names their access only where it
+ * offers read-only members, and a value it adds later reads as read only, as its spec says.
+ */
+export const canWrite = (c: { access?: string }) =>
+  c.access === undefined || c.access === "read_reply";
 export type Message = z.infer<
   typeof ListConversationMessagesResponse
 >["messages"][number];
@@ -119,14 +128,40 @@ export class OpenBot {
     return { items, complete: false };
   }
 
-  /** The people and Bots in a conversation. */
+  /**
+   * One of the person's shared conversations, read on its own, or undefined when it isn't one: not
+   * found, or not shared.
+   */
+  async room(conversationId: string): Promise<Room | undefined> {
+    try {
+      const { conversation } = await this.#call(
+        "getConversation",
+        `/conversations/${encodeURIComponent(conversationId)}`,
+        GetConversationResponse,
+      );
+      return conversation.shared === true ? conversation : undefined;
+    } catch (e) {
+      if (e instanceof OpenBotError && e.status === 404) return undefined;
+      throw e;
+    }
+  }
+
+  /** The people and Bots in a conversation, every page of them. */
   async members(conversationId: string): Promise<Member[]> {
-    const { members } = await this.#call(
-      "listConversationMembers",
-      `/conversations/${encodeURIComponent(conversationId)}/members`,
-      ListConversationMembersResponse,
-    );
-    return members;
+    const all: Member[] = [];
+    let cursor: string | undefined;
+    for (let n = 0; n < MAX_PAGES; n++) {
+      const page = await this.#call(
+        "listConversationMembers",
+        `/conversations/${encodeURIComponent(conversationId)}/members`,
+        ListConversationMembersResponse,
+        { query: { limit: "100", cursor } },
+      );
+      all.push(...page.members);
+      if (!page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+    return all;
   }
 
   /** Each Bot the person can see, by id, with its name and what it is for: shown and hidden. */

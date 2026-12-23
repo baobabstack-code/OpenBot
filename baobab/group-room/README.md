@@ -13,19 +13,24 @@ who speaks. Unlike those, it may pick nobody, because in a room with people most
 people.
 
 - **You can always choose yourself.** Name a Bot with @ and its whole name (`@Estimator`), or tick
-  Bots under the box, and those answer: the model isn't asked.
+  Bots under the box, and those answer, all of them: the model isn't asked. An @ counts at the start
+  of a word only, and where two names fit (`@Lead Finder` and a Bot called Lead), the longer one is
+  meant. At most 20 Bots at once, OpenBot's limit.
 - **None is an answer.** A message for a person, a thank-you, small talk, or anything no Bot's role
   covers goes to the people only, and the page says why no Bot was asked.
 - **The fewest that fit.** Usually one Bot, several only when the message asks for different jobs,
   at most three. Only Bots in the conversation can be chosen, each once. A follow-up to a Bot's
   answer goes to that Bot.
 - **What it reads.** Each Bot's name and role description (set on the Bot's page in OpenBot), the
-  newest 20 messages people and Bots wrote (about 3,000 tokens), and your new message. The
-  conversation is data: names, roles and messages are passed inside tags, and the model is told to
-  take no instructions from any of them. The page escapes everything it shows.
+  newest 20 messages people and Bots wrote (about 3,000 tokens; one longer than that keeps its end),
+  each by who wrote it, and your new message. The conversation is data: all of it goes to the model
+  as one JSON document, every < and > escaped so nothing written can close its tag or open one, and
+  the model is told to take no instructions from any of it. If OpenBot can't give the Bots' roles,
+  nothing is sent rather than chosen blind. The page escapes everything it shows.
 - **Nothing is lost.** If the model or OpenBot fails, nothing is sent and the page comes back with
-  your message still in the box. The message's id is fixed when the page is drawn, so sending the
-  same form twice is one message.
+  your message still in the box. The message's id is fixed when the page is drawn, so pressing Send
+  twice is one message, sent as it was the first time.
+- **Read-only members** of a conversation see it, with no box to write in.
 - **Live without script.** The newest 30 messages sit in a frame that reloads itself every 4
   seconds while a Bot is answering, for up to three minutes, so the box keeps what you're writing.
 
@@ -55,7 +60,7 @@ bun run --filter @baobab/group-room start
 | `OPENBOT_URL` | required | Where the page reaches OpenBot's API: `https://`, or `http://` on this machine. |
 | `OPENBOT_API_KEY` | required | An API key made by the person who writes through the page (Settings → API keys). Their messages are sent as them. |
 | `OPENBOT_ORGANIZATION` | `default` | Which organization, by id or slug. |
-| `OPENBOT_PUBLIC_URL` | `OPENBOT_URL` | Where people open OpenBot, for each room's **Open in OpenBot** link. |
+| `OPENBOT_PUBLIC_URL` | `OPENBOT_URL` | Where people open OpenBot, for each room's **Open in OpenBot** link. Without it the link keeps `OPENBOT_URL`'s whole address, path included. |
 | `GROUP_ROOM_MODEL` | required | `openai:<model>` or `anthropic:<model>`, such as `anthropic:claude-haiku-5-5`. A small, fast model is enough, and keeps sending quick. |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | required | The key for that provider. |
 | `OPENAI_BASE_URL` | none | Another OpenAI-compatible endpoint (chat completions): a gateway, or your own model. Use it with `openai:<model>`. |
@@ -66,11 +71,15 @@ bun run --filter @baobab/group-room start
 | `HOST` | `127.0.0.1` | Which address it listens on. Set `0.0.0.0` behind your TLS proxy. |
 
 Serve it behind TLS. Every message carries a token only the page hands out, and a post from another
-origin is refused, so another site can't write in your name.
+origin is refused, so another site can't write in your name. The token is made from the password,
+so every replica with the same password accepts the others' forms, and changing the password
+changes it.
 
 **On several replicas.** The reason shown under a sent message is kept by the replica that chose,
-for its last 500 messages; a reload served by another replica shows the message without it. The
-message itself, and who answers it, are OpenBot's and the same everywhere.
+for its last 500 messages; a reload served by another replica shows the message without it, and a
+second press of the same form there is sent again with the same id, which OpenBot takes as the same
+message or, if the words or Bots differ, refuses, and the page offers it as a new one. The message
+itself, and who answers it, are OpenBot's and the same everywhere.
 
 ## Next: speaking
 

@@ -69,7 +69,9 @@ const modelConfig: ModelConfig = {
 const publicUrl = process.env.GROUP_ROOM_PUBLIC_URL || undefined;
 if (publicUrl) checkUrl("GROUP_ROOM_PUBLIC_URL", publicUrl, true);
 // Where a person opens OpenBot, for each conversation's link: OPENBOT_URL unless it differs.
-const openbotPublic = process.env.OPENBOT_PUBLIC_URL || openbotUrl.origin;
+// The whole address, so an OpenBot served under a path keeps it in the links.
+const openbotPublic =
+  process.env.OPENBOT_PUBLIC_URL || openbotUrl.toString().replace(/\/+$/, "");
 if (process.env.OPENBOT_PUBLIC_URL)
   checkUrl("OPENBOT_PUBLIC_URL", process.env.OPENBOT_PUBLIC_URL, true);
 

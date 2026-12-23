@@ -115,7 +115,7 @@ ${body}`,
 }
 
 export type RoomPage = {
-  conversation: Conversation;
+  conversation: { id: string; name: string; summary?: string | null };
   members: Member[];
   roles: Map<string, string>;
   /** The decision for the message just sent, when this replica made it. */
@@ -125,6 +125,10 @@ export type RoomPage = {
   notice?: string;
   /** A fresh id for the next message, so sending the form twice is one message. */
   nextId: string;
+  /** Whether the person may write here; a read-only member gets no box. */
+  writable: boolean;
+  /** Whether the message just sent asked a Bot, so the frame waits for its answer. */
+  wait?: boolean;
   /** What the person wrote, kept when it couldn't be sent, and the Bots they ticked. */
   draft?: { text: string; bots: string[] };
 };
@@ -132,10 +136,8 @@ export type RoomPage = {
 function decisionBlock(d: Decision): string {
   if (d.kind === "none")
     return `<div class="decision" role="status"><p><strong>No Bot was asked.</strong> ${esc(d.because)}</p><p class="muted">Your message went to the people here. Name a Bot with @, or tick one below, to ask it.</p></div>`;
-  if (d.kind === "named")
-    return `<div class="decision" role="status"><p><strong>Asked ${esc(d.asked.map((b) => b.name).join(", "))}</strong>, as you named.</p></div>`;
-  if (d.kind === "picked")
-    return `<div class="decision" role="status"><p><strong>Asked ${esc(d.asked.map((b) => b.name).join(", "))}</strong>, as you picked.</p></div>`;
+  if (d.kind === "yours")
+    return `<div class="decision" role="status"><p><strong>Asked ${esc(d.asked.map((b) => b.name).join(", "))}</strong>, as you asked.</p></div>`;
   return `<div class="decision" role="status"><p><strong>Asked ${esc(d.asked.map((a) => a.bot.name).join(", "))}</strong></p><ul>${d.asked.map((a) => `<li><span class="who">${esc(a.bot.name)}:</span> ${esc(a.why)}</li>`).join("")}</ul><p class="muted">Chosen by an AI model from each Bot's role. Tick Bots below to choose yourself.</p></div>`;
 }
 
@@ -181,7 +183,7 @@ export function renderRoom(
   const picks = bots.length
     ? `<fieldset><legend>Ask these Bots instead of letting the room choose</legend>${bots.map((b) => `<label class="pick"><input type="checkbox" name="bot" value="${esc(b.id)}"${p.draft?.bots.includes(b.id) ? " checked" : ""}> ${esc(b.name ?? b.id)}</label>`).join("")}</fieldset>`
     : "";
-  const frame = `${roomPath(c.id)}/messages${p.sent ? `?sent=${encodeURIComponent(p.sent)}` : ""}`;
+  const frame = `${roomPath(c.id)}/messages${p.sent && p.wait ? `?sent=${encodeURIComponent(p.sent)}&wait=1` : ""}`;
   return shell(
     c.summary ?? c.name,
     `<p><a href="/">All rooms</a></p>
@@ -193,14 +195,18 @@ ${p.notice ? `<p class="error" role="status">${esc(p.notice)}</p>` : ""}
 ${p.decision ? decisionBlock(p.decision) : ""}
 <h2>Newest messages, newest first</h2>
 <iframe src="${esc(frame)}" title="Newest messages"></iframe>
-<form class="write" method="post" action="${esc(roomPath(c.id))}/send" target="_top">
+${
+  p.writable
+    ? `<form class="write" method="post" action="${esc(roomPath(c.id))}/send" target="_top">
 <input type="hidden" name="csrf" value="${esc(csrf)}">
 <input type="hidden" name="id" value="${esc(p.nextId)}">
 <label for="text" class="muted">Write to the room. Every person here sees it.</label>
 <textarea id="text" name="text" required maxlength="16000">${esc(p.draft?.text ?? "")}</textarea>
 ${picks}
 <div><button type="submit">Send</button></div>
-</form>`,
+</form>`
+    : `<p class="muted" role="status">You can read this conversation but not write in it.</p>`
+}`,
   );
 }
 
@@ -238,7 +244,7 @@ export function renderMessages(p: {
     .join("");
   const reload =
     !p.error && shouldReload(p.messages, { sent: p.sent, reloads: p.reloads })
-      ? `${roomPath(p.conversationId)}/messages?${new URLSearchParams({ ...(p.sent ? { sent: p.sent } : {}), reloads: String(p.reloads + 1) })}`
+      ? `${roomPath(p.conversationId)}/messages?${new URLSearchParams({ ...(p.sent ? { sent: p.sent, wait: "1" } : {}), reloads: String(p.reloads + 1) })}`
       : undefined;
   const status = reload
     ? `<p class="muted" role="status">Waiting for a Bot to answer. This updates every ${RELOAD_SECONDS} seconds.</p>`
