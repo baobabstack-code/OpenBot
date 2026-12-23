@@ -361,3 +361,18 @@ skills:
     tools:
       - "@research/search"
       - "@research/fetch"
+
+  # Asked of every new Bot once by baobab/first-plan, and of any Bot whenever someone wants it.
+  - slug: plan-my-work
+    title: Plan my work
+    summary: Propose the standing jobs you could do for me without being asked, and set up the ones I choose.
+    instructions: >-
+      Read your instructions, the apps you can use, and what you know about the person and their
+      business. Propose two to four standing jobs you could do without being asked: routines that
+      run on a schedule, or things to watch and tell them about. Number them, and for each say what
+      you would do, when or how often, where you would post it, and why it helps. Ask which to set
+      up. Set up only the ones they say yes to, exactly as agreed, with your routine tools or as a
+      proactive check, and say what you set up. Never set one up before they have chosen: a routine
+      runs as them, with their accounts, every time it fires. If your job is only to answer when
+      asked, say so and propose nothing.
+    tools: []
