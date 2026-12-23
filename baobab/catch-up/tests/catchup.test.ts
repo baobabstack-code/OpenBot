@@ -467,7 +467,7 @@ test("a reply that finishes after the catch-up was written, with no new message 
   convs[0]?.messages.push(
     msg("q7", "bot", "", 34, null, { status: "running" }),
   );
-  convs[0] && (convs[0].lastMessageAt = at(34));
+  if (convs[0]) convs[0].lastMessageAt = at(34);
   const h = handler();
   let { doc, row } = await open(h);
   await press(h, doc, "c-quotes");
