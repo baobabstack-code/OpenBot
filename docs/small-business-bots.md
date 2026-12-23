@@ -68,8 +68,10 @@ Every role is also a template. To make one without loading the package:
 4. Change the name or instructions if you want to, and choose **Create Bot**.
 
 The Bot gets the role's instructions and its own job skill, such as **Draft a quote** for the
-Estimator. It doesn't get **Plan my work** or **Plan first**, which the package's Bots carry: add
-them on the Bot's **Skills** page if you want them. Then connect and grant what it needs on
+Estimator. On a deployment that runs the package, that is the package's own skill, with the apps it
+names; elsewhere it is saved as your own skill, naming no apps, so it uses whatever you grant the
+Bot. It doesn't get **Plan my work**, **Plan first**, **Research the public web** or **Find a
+document**, which the package's Bots carry: add them on the Bot's **Skills** page if you want them. Then connect and grant what it needs on
 **Apps**, as the card's "What it needs" says.
 
 The nine templates are part of the app this repository builds, which `bash scripts/start.sh`
