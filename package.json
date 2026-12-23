@@ -13,7 +13,8 @@
     "baobab/evals-sync",
     "baobab/evals-scores",
     "baobab/fleet",
-    "baobab/first-plan"
+    "baobab/first-plan",
+    "baobab/knowledge"
   ],
   "scripts": {
     "build": "bun run generate:app-config && bun run --filter '*' build",
