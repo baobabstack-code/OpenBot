@@ -1,13 +1,15 @@
 /**
  * One pass: for each Bot the person owns that is new since the worker started and has no standing
- * work yet, open a conversation with it and ask it to propose its own plan, once.
+ * work, open a conversation with it and ask it to propose its own plan, once. Then guard each
+ * planning conversation until the person answers: anything the Bot set up there before they chose
+ * is paused.
  *
  * The ask is an ordinary message from the person, sent through OpenBot's public API, so every Bot
- * answers it the same way: built in, or connected over AG-UI. The Bot proposes; it makes nothing
- * until the person says which to set up.
+ * answers it the same way: built in, or connected over AG-UI.
  */
-import { readFile, rename, writeFile } from "node:fs/promises";
-import type { OpenBot } from "./openbot";
+import { randomUUID } from "node:crypto";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import type { OpenBot, SetUp } from "./openbot";
 
 /** What the person's message to a new Bot says. It says who sent it. */
 export const PLAN_REQUEST = `You've just been set up, so before I ask you for anything, plan your own work.
@@ -16,55 +18,129 @@ Read your instructions, the apps you can use, and what you know about me and thi
 
 Don't set anything up yet. List the proposals, numbered, and ask me which ones to set up. Then set up only the ones I say yes to, exactly as we agreed. If your job is only to answer when asked, say so and propose nothing.
 
-(Sent for me by Baobab's first-plan worker, which asks each new Bot of mine to plan its work once.)`;
+(Sent for me by Baobab's first-plan worker, which asks each new Bot of mine to plan its work once. Anything set up in this conversation before I answer is switched off.)`;
+
+/** How long a planning conversation is guarded when the person never answers. */
+const GUARD_DAYS = 7;
+const DAY = 24 * 3600 * 1000;
+
+export type Asked = {
+  conversationId: string;
+  sent: boolean;
+  /** When the message was sent (OpenBot's clock): what is set up after it, before the answer, is paused. */
+  askedAt?: string;
+  /** False once the person has answered, or the guard ran out. */
+  guarding?: boolean;
+  /** What the guard switched off, `kind:id`. */
+  paused?: string[];
+};
 
 /** Which Bots have been asked, kept in one JSON file between passes and restarts. */
 export type State = {
-  /** When the worker first ran: Bots made before it aren't asked. */
+  /** From when Bots are new (OpenBot's clock): Bots made before it aren't asked. */
   since: string;
-  /** botId → the conversation it was asked in, and whether the message has gone. */
-  asked: Record<string, { conversationId: string; sent: boolean; at: string }>;
+  asked: Record<string, Asked>;
 };
 
-export async function loadState(path: string, now: Date): Promise<State> {
+/**
+ * The state file, or null when there is none yet. A file that can't be read or parsed is an error:
+ * replacing it would forget which Bots were asked.
+ */
+export async function loadState(path: string): Promise<State | null> {
+  let text: string;
   try {
-    const raw = JSON.parse(await readFile(path, "utf8"));
-    return { since: raw.since ?? now.toISOString(), asked: raw.asked ?? {} };
-  } catch {
-    return { since: now.toISOString(), asked: {} };
+    text = await readFile(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
   }
+  const raw = JSON.parse(text);
+  if (typeof raw?.since !== "string" || typeof raw?.asked !== "object")
+    throw new Error(`${path} isn't a first-plan state file`);
+  return { since: raw.since, asked: raw.asked };
 }
 
-/** Written beside and renamed over, so a crash mid-write never leaves half a file. */
+/**
+ * Written to a new file of its own (created exclusively, so nothing already at that name is
+ * followed or overwritten) and renamed over the old one, so a crash never leaves half a file.
+ */
 export async function saveState(path: string, state: State): Promise<void> {
-  await writeFile(`${path}.tmp`, JSON.stringify(state, null, 2));
-  await rename(`${path}.tmp`, path);
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, JSON.stringify(state, null, 2), { flag: "wx" });
+    await rename(tmp, path);
+  } catch (e) {
+    await rm(tmp, { force: true });
+    throw e;
+  }
 }
 
 export type PassResult = {
   asked: string[];
   skipped: { botId: string; why: string }[];
+  paused: { botId: string; what: SetUp }[];
   failed: { botId: string; error: string }[];
 };
 
+async function guard(
+  openbot: OpenBot,
+  botId: string,
+  held: Asked,
+  now: Date,
+  result: PassResult,
+): Promise<boolean> {
+  if (!held.guarding || !held.askedAt) return false;
+  const askedAt = new Date(held.askedAt);
+  const reply = await openbot.firstReply(held.conversationId, botId);
+  let changed = false;
+  for (const s of await openbot.setUpIn(botId, held.conversationId)) {
+    const made = new Date(s.createdAt);
+    const before = made >= askedAt && (!reply || made < reply);
+    const key = `${s.kind}:${s.id}`;
+    if (!before || !s.enabled || held.paused?.includes(key)) continue;
+    await openbot.pause(s);
+    held.paused = [...(held.paused ?? []), key];
+    result.paused.push({ botId, what: s });
+    changed = true;
+  }
+  if (reply || now.getTime() - askedAt.getTime() > GUARD_DAYS * DAY) {
+    held.guarding = false;
+    changed = true;
+  }
+  return changed;
+}
+
 /**
- * Asks each new Bot to plan. `state` is changed as it goes and is safe to save at any point: a
- * conversation is recorded the moment it is made, so a send that fails is tried again in that same
- * conversation, and both writes carry idempotency keys, so nothing is ever made twice.
+ * Asks each new Bot to plan, and guards the conversations already asked. `save` is called after
+ * every change, so a write that succeeded is on disk before the next one starts, and a restart
+ * picks up exactly where this pass stopped.
  */
 export async function planOnce(
   openbot: OpenBot,
   state: State,
-  options: { message?: string; now?: Date } = {},
+  options: {
+    save?: () => Promise<void>;
+    message?: string;
+  } = {},
 ): Promise<PassResult> {
-  const result: PassResult = { asked: [], skipped: [], failed: [] };
+  const save = options.save ?? (async () => {});
+  const result: PassResult = { asked: [], skipped: [], paused: [], failed: [] };
   const since = new Date(state.since);
-  const { bots } = await openbot.ownedBots();
+  const owned = await openbot.ownedBots();
+  // A cut-off list would leave the Bots past the cut-off unasked for good: fail and say so.
+  if (!owned.complete)
+    throw new Error("the list of Bots was too long to read whole");
 
-  for (const bot of bots) {
+  for (const bot of owned.bots) {
     const held = state.asked[bot.id];
-    if (held?.sent) continue;
     try {
+      if (held?.sent) {
+        if (held.guarding) {
+          const now = await openbot.serverNow();
+          if (await guard(openbot, bot.id, held, now, result)) await save();
+        }
+        continue;
+      }
       if (!held) {
         if (!bot.createdAt || new Date(bot.createdAt) < since) continue;
         if (await openbot.hasStandingWork(bot.id)) {
@@ -76,22 +152,36 @@ export async function planOnce(
         }
       }
       const conversationId =
-        held?.conversationId ?? (await openbot.startConversation(bot.id));
+        held?.conversationId ??
+        (await openbot.emptyConversation(bot.id)) ??
+        (await openbot.startConversation(bot.id));
+      state.asked[bot.id] = { conversationId, sent: false };
+      await save();
+
+      // OpenBot's clock: what the Bot sets up from here, before the person answers, is paused.
+      const askedAt = (await openbot.serverNow()).toISOString();
+      if (!(await openbot.asked(conversationId, bot.id))) {
+        // Looked at again just before asking: work set up meanwhile means it needn't plan.
+        if (await openbot.hasStandingWork(bot.id)) {
+          result.skipped.push({ botId: bot.id, why: "standing work appeared" });
+          state.asked[bot.id] = { conversationId, sent: true, guarding: false };
+          await save();
+          continue;
+        }
+        await openbot.ask(
+          conversationId,
+          bot.id,
+          options.message ?? PLAN_REQUEST,
+        );
+      }
       state.asked[bot.id] = {
-        conversationId,
-        sent: false,
-        at: (options.now ?? new Date()).toISOString(),
-      };
-      await openbot.ask(
-        conversationId,
-        bot.id,
-        options.message ?? PLAN_REQUEST,
-      );
-      state.asked[bot.id] = {
-        ...state.asked[bot.id],
         conversationId,
         sent: true,
-      } as State["asked"][string];
+        askedAt,
+        guarding: true,
+        paused: [],
+      };
+      await save();
       result.asked.push(bot.id);
     } catch (e) {
       result.failed.push({
