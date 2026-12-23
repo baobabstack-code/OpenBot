@@ -20,6 +20,7 @@ Start with [How OpenBot works](how-openbot-works.md): what a Bot has, and where 
 - [New Bots plan their own work](self-planning.md): each new Bot you own proposes the routines and proactive checks it could take on, and sets up only the ones you choose; how to ask again with `/plan-my-work`.
 - [What your Bots know, on one page](knowledge.md): Baobab Stack's knowledge page, what your Bots recall about you and your business and how they do their jobs, with Accept, Correct, Pause and Forget on each fact.
 - [Catch up on what you missed](catch-up.md): Baobab Stack's catch-up page, every conversation with something unread and, when you ask, what happened, what was decided and what's waiting on you.
+- [Plan first](plan-first.md): a Bot that plans and asks Go ahead, Change it or Cancel before it acts, switched on per Bot or used for one request with `/plan-first`.
 - [Bots](coworkers.md): durable Bot profiles, conversations, visibility, deletion, and external AG-UI registration.
 - [Connect your agent's framework](agent-frameworks.md): the few lines a LangGraph, Pydantic AI, Mastra, CrewAI, Claude Agent SDK, Agno, CopilotKit, AWS Strands or A2A agent needs so its model is told the Bot's role and tool guidance.
 - [Approvals](approvals.md): which actions a Bot asks before, the order that decides it, what an admin can close, a Bot's Connectors in Bot admin (Allowed, Ask first or Off per action), and app requests.

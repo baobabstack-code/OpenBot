@@ -15,7 +15,8 @@
     "baobab/fleet",
     "baobab/first-plan",
     "baobab/knowledge",
-    "baobab/catch-up"
+    "baobab/catch-up",
+    "baobab/plan-first"
   ],
   "scripts": {
     "build": "bun run generate:app-config && bun run --filter '*' build",
