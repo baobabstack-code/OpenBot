@@ -9,10 +9,15 @@ wrong.
 - **What all your Bots know:** what you told them and what you accepted. Every Bot of yours recalls
   these.
 - **What one Bot has learned:** facts a Bot picked up while working. Only that Bot recalls them.
-- **How your Bots do their jobs:** the skills they follow, which Bots use each, and its steps.
+- **Kept in OpenBot's memory service:** facts its memory backend holds for you. You can correct or
+  forget these, not pause them.
+- **How your Bots do their jobs:** the skills they follow (yours, your organization's, and ones
+  shared with a team you're in), which Bots use each, and its steps.
 
-Each fact has **Correct**, **Pause** (no Bot recalls it until you resume it), and **Forget** (no Bot
-recalls it again; this can't be undone). A change takes effect from each Bot's next message. Search
+Each fact says where it came from and which Bots recall it. It has **Correct**, **Pause** (no Bot
+recalls it until you resume it), and **Forget** (no Bot recalls it again; this can't be undone). A
+change takes effect from the next message of each Bot that recalls it. If the fact changed since
+you opened the page, your correction isn't saved over it, and the page tells you. Search
 at the top finds facts and skills alike.
 
 The facts are your OpenBot Memory and the skills are OpenBot's Skills: the page shows them together

@@ -1,28 +1,35 @@
 /**
  * What the knowledge page reads and changes in OpenBot, as the person whose API key it holds: their
  * memories (what their Bots recall about them and their work), the skills they can see (how jobs are
- * done), and the names of their Bots.
+ * done), the names of the Bots they can see, and who they are.
  *
- * Every answer is checked against the validators generated from api/openapi.yaml. Every write
- * carries an Idempotency-Key.
+ * `me` is the API's own word for the caller in `personId` ("me for the caller, or a person's id").
+ * Every answer is checked against the validators generated from api/openapi.yaml.
  */
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { z } from "zod";
+import { ListBotsResponse } from "../../../app/src/lib/api/generated/bots/bots.zod";
 import {
   ListMemoriesResponse,
   UpdateMemoryResponse,
 } from "../../../app/src/lib/api/generated/memory/memory.zod";
+import { GetPersonResponse } from "../../../app/src/lib/api/generated/people/people.zod";
 import { ListSkillsResponse } from "../../../app/src/lib/api/generated/skills/skills.zod";
-import { OpenBotError, OpenBot as Reader } from "../../fleet/src/openbot";
+import { OpenBotError } from "../../fleet/src/openbot";
 
 export { OpenBotError };
 
 export type Memory = z.infer<typeof ListMemoriesResponse>["memories"][number];
 export type Skill = z.infer<typeof ListSkillsResponse>["skills"][number];
+export type Me = { id: string; admin: boolean };
 
 const MAX_PAGES = 50;
 
-export class OpenBot extends Reader {
+/** An Idempotency-Key from what identifies one write, bounded to the API's 128 characters. */
+export const writeKey = (...parts: string[]) =>
+  `knowledge-${createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 48)}`;
+
+export class OpenBot {
   readonly #base: string;
 
   constructor(
@@ -31,7 +38,6 @@ export class OpenBot extends Reader {
     organization = "default",
     private readonly timeout = 20_000,
   ) {
-    super(baseUrl, key, organization, timeout);
     this.#base = `${baseUrl.replace(/\/+$/, "")}/api/v2/organizations/${encodeURIComponent(organization)}`;
   }
 
@@ -42,6 +48,7 @@ export class OpenBot extends Reader {
     options: {
       query?: Record<string, string | undefined>;
       body?: unknown;
+      idempotencyKey?: string;
     } = {},
   ): Promise<Response> {
     const url = new URL(this.#base + path);
@@ -52,7 +59,9 @@ export class OpenBot extends Reader {
       headers: {
         authorization: `Bearer ${this.key}`,
         accept: "application/json",
-        ...(method !== "GET" ? { "idempotency-key": randomUUID() } : {}),
+        ...(options.idempotencyKey
+          ? { "idempotency-key": options.idempotencyKey }
+          : {}),
         ...(options.body !== undefined
           ? { "content-type": "application/json" }
           : {}),
@@ -76,7 +85,7 @@ export class OpenBot extends Reader {
     operation: string,
     path: string,
     schema: S,
-    query: Record<string, string | undefined>,
+    query: Record<string, string | undefined> = {},
   ): Promise<z.infer<S>> {
     const res = await this.#send(operation, "GET", path, { query });
     const parsed = schema.safeParse(await res.json());
@@ -85,6 +94,16 @@ export class OpenBot extends Reader {
         `${operation} answered outside the spec: ${parsed.error.message}`,
       );
     return parsed.data;
+  }
+
+  /** Who the key's person is, and whether they're an administrator. */
+  async me(): Promise<Me> {
+    const { person } = await this.#read(
+      "getPerson",
+      "/people/me",
+      GetPersonResponse,
+    );
+    return { id: person.id, admin: person.role === "admin" };
   }
 
   /** Every memory of the person's, paused ones included, most recently changed first. */
@@ -105,6 +124,12 @@ export class OpenBot extends Reader {
       cursor = page.nextCursor;
     }
     return { items, complete: false };
+  }
+
+  /** One memory as it stands now, or null when it's gone. */
+  async memory(id: string): Promise<Memory | null> {
+    const { items } = await this.memories();
+    return items.find((m) => m.id === id) ?? null;
   }
 
   /** Every skill the person can see: theirs, their teams', and the organization's. */
@@ -128,6 +153,30 @@ export class OpenBot extends Reader {
     return { items, complete: false };
   }
 
+  /**
+   * The names of the Bots the person can see, shown and hidden: two list reads, never one per Bot.
+   * What was read before a failure is kept, so a Bot whose name couldn't be read shows its id.
+   */
+  async botNames(): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    for (const hidden of ["false", "true"]) {
+      let cursor: string | undefined;
+      try {
+        for (let n = 0; n < MAX_PAGES; n++) {
+          const page = await this.#read("listBots", "/bots", ListBotsResponse, {
+            hidden,
+            limit: "100",
+            cursor,
+          });
+          for (const b of page.bots) names.set(b.id, b.name);
+          if (!page.nextCursor) break;
+          cursor = page.nextCursor;
+        }
+      } catch {}
+    }
+    return names;
+  }
+
   /** Change a memory: its words, paused or not, or accept one a Bot formed or a source read in. */
   async updateMemory(
     id: string,
@@ -136,12 +185,13 @@ export class OpenBot extends Reader {
       enabled?: boolean;
       reviewState?: "confirmed" | "edited";
     },
+    idempotencyKey: string,
   ): Promise<Memory> {
     const res = await this.#send(
       "updateMemory",
       "PATCH",
       `/people/me/memories/${encodeURIComponent(id)}`,
-      { body: change },
+      { body: change, idempotencyKey },
     );
     const parsed = UpdateMemoryResponse.safeParse(await res.json());
     if (!parsed.success)
@@ -151,13 +201,19 @@ export class OpenBot extends Reader {
     return parsed.data;
   }
 
-  /** Forget a memory: no Bot recalls it again. */
-  async forgetMemory(id: string): Promise<void> {
-    const res = await this.#send(
-      "deleteMemory",
-      "DELETE",
-      `/people/me/memories/${encodeURIComponent(id)}`,
-    );
-    await res.body?.cancel();
+  /** Forget a memory: no Bot recalls it again. One already gone is forgotten too. */
+  async forgetMemory(id: string, idempotencyKey: string): Promise<void> {
+    try {
+      const res = await this.#send(
+        "deleteMemory",
+        "DELETE",
+        `/people/me/memories/${encodeURIComponent(id)}`,
+        { idempotencyKey },
+      );
+      await res.body?.cancel();
+    } catch (e) {
+      if (e instanceof OpenBotError && e.status === 404) return;
+      throw e;
+    }
   }
 }

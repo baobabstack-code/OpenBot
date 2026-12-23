@@ -42,6 +42,7 @@ const server = Bun.serve({
     ),
     password,
     openbotUrl: process.env.OPENBOT_PUBLIC_URL || undefined,
+    publicUrl: process.env.KNOWLEDGE_PUBLIC_URL || undefined,
   }),
 });
 console.log(`knowledge: serving at ${server.url}`);
