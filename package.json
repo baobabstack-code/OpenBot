@@ -12,7 +12,8 @@
     "tokens",
     "baobab/evals-sync",
     "baobab/evals-scores",
-    "baobab/fleet"
+    "baobab/fleet",
+    "baobab/first-plan"
   ],
   "scripts": {
     "build": "bun run generate:app-config && bun run --filter '*' build",

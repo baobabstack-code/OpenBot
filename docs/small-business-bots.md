@@ -22,6 +22,10 @@ The Estimator registers when the deployment starts. The other eight are in
 `examples/small-business/catalog/`; copy the ones you want into `examples/small-business/agents/`
 and restart (see below).
 
+Each of them can also plan its own standing work: type `/plan-my-work`, and it proposes the routines
+and checks it could take on and sets up only the ones you choose (see
+[New Bots plan their own work](self-planning.md)).
+
 None of them sends, posts, publishes, pays or contacts anyone of its own accord. Each one drafts,
 and you decide. The Estimator sends a quote when you ask it to, and OpenBot shows you the message on
 an approval card before anything goes.
