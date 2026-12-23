@@ -177,6 +177,22 @@
         "yaml": "^2.9.0",
       },
     },
+    "baobab/group-room": {
+      "name": "@baobab/group-room",
+      "version": "0.1.0",
+      "dependencies": {
+        "@ai-sdk/anthropic": "3.0.111",
+        "@ai-sdk/openai": "3.0.99",
+        "ai": "6.0.264",
+        "zod": "^4.4.3",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.3.3",
+        "@typescript/native": "npm:typescript@^7.0.2",
+        "happy-dom": "^20.11.2",
+        "yaml": "^2.9.0",
+      },
+    },
     "baobab/knowledge": {
       "name": "@baobab/knowledge",
       "version": "0.1.0",
@@ -410,6 +426,8 @@
     "@baobab/first-plan": ["@baobab/first-plan@workspace:baobab/first-plan"],
 
     "@baobab/fleet": ["@baobab/fleet@workspace:baobab/fleet"],
+
+    "@baobab/group-room": ["@baobab/group-room@workspace:baobab/group-room"],
 
     "@baobab/knowledge": ["@baobab/knowledge@workspace:baobab/knowledge"],
 
@@ -2968,6 +2986,8 @@
     "@baobab/first-plan/yaml": ["yaml@2.9.1", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw=="],
 
     "@baobab/fleet/yaml": ["yaml@2.9.1", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw=="],
+
+    "@baobab/group-room/yaml": ["yaml@2.9.1", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw=="],
 
     "@baobab/knowledge/yaml": ["yaml@2.9.1", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw=="],
 

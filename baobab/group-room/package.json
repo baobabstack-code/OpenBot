@@ -1,0 +1,23 @@
+{
+  "name": "@baobab/group-room",
+  "license": "MIT",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "3.0.111",
+    "@ai-sdk/openai": "3.0.99",
+    "ai": "6.0.264",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.3",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "happy-dom": "^20.11.2",
+    "yaml": "^2.9.0"
+  }
+}
