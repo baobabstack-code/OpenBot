@@ -20,6 +20,26 @@ Don't set anything up yet. List the proposals, numbered, and ask me which ones t
 
 (Sent for me by Baobab's first-plan worker, which asks each new Bot of mine to plan its work once. Anything set up in this conversation before I answer is switched off.)`;
 
+/**
+ * How soon to look again. While a planning conversation is younger than OpenBot's shortest routine
+ * interval (15 minutes), the guard looks every 15 seconds, so anything the Bot set up there is
+ * switched off within seconds, not at the next ordinary look. OpenBot can't withhold a Bot's tools
+ * for one conversation, so this is as close to before as an outside worker can get.
+ */
+export function nextLookMs(
+  state: State,
+  now: Date,
+  intervalMs: number,
+): number {
+  const fresh = Object.values(state.asked).some(
+    (a) =>
+      a.guarding &&
+      a.askedAt &&
+      now.getTime() - new Date(a.askedAt).getTime() < 15 * 60_000,
+  );
+  return fresh ? Math.min(15_000, intervalMs) : intervalMs;
+}
+
 /** How long a planning conversation is guarded when the person never answers. */
 const GUARD_DAYS = 7;
 const DAY = 24 * 3600 * 1000;

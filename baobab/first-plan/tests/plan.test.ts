@@ -30,6 +30,7 @@ import {
 import { messageId, OpenBot } from "../src/openbot";
 import {
   loadState,
+  nextLookMs,
   PLAN_REQUEST,
   planOnce,
   type State,
@@ -606,4 +607,23 @@ test("a Bot with a very long id is still asked: keys and message ids stay inside
   const result = await planOnce(client(), fresh());
   expect(result.asked).toContain(long);
   expect(result.failed).toEqual([]);
+});
+
+test("while a planning conversation is fresh, the guard looks every 15 seconds, then at the ordinary interval", () => {
+  const now = new Date("2026-12-22T12:00:00Z");
+  const asked = (minutesAgo: number, guarding = true): State => ({
+    since: "2026-12-22T00:00:00Z",
+    asked: {
+      a: {
+        conversationId: "c",
+        sent: true,
+        guarding,
+        askedAt: new Date(now.getTime() - minutesAgo * 60_000).toISOString(),
+      },
+    },
+  });
+  expect(nextLookMs(asked(2), now, 120_000)).toBe(15_000);
+  expect(nextLookMs(asked(20), now, 120_000)).toBe(120_000);
+  expect(nextLookMs(asked(2, false), now, 120_000)).toBe(120_000);
+  expect(nextLookMs(fresh(), now, 120_000)).toBe(120_000);
 });

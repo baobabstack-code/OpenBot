@@ -13,7 +13,10 @@ the same way, built in or connected over AG-UI. It says it was sent by this work
 something up anyway, the worker watches the planning conversation until you answer: any routine,
 goal or proactive check the Bot made there after the ask and before your answer is switched off
 (paused, not deleted; switch it back on from its page if you want it). What it sets up after your
-answer is left alone. The watch ends at your first answer, or after 7 days.
+answer is left alone. For the first 15 minutes after the ask (OpenBot's shortest routine interval)
+it looks every 15 seconds, so anything set up early is switched off within seconds. OpenBot can't
+withhold a Bot's tools for one conversation, so this can't be made instant. The watch ends at your
+first answer, or after 7 days.
 
 ## Who gets asked
 

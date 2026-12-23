@@ -5,7 +5,7 @@
  */
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { OpenBot } from "./openbot";
-import { loadState, planOnce, type State, saveState } from "./plan";
+import { loadState, nextLookMs, planOnce, type State, saveState } from "./plan";
 
 function fail(message: string): never {
   console.error(`first-plan: ${message} See baobab/first-plan/README.md.`);
@@ -116,7 +116,10 @@ while (!stopping) {
   }
   if (once) break;
   await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, seconds * 1000);
+    const timer = setTimeout(
+      resolve,
+      nextLookMs(state, new Date(), seconds * 1000),
+    );
     wake = () => {
       clearTimeout(timer);
       resolve();
