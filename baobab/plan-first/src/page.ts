@@ -10,12 +10,18 @@ export type BotRow = {
   name: string;
   /** On, off, or why the switch can't be read. */
   state:
-    | { on: boolean; where: "file" | "instructions" | "description" }
+    | {
+        on: boolean;
+        where: "file" | "instructions" | "description";
+        empty?: boolean;
+      }
     | { unavailable: string };
 };
 
 export type Page = {
   bots: BotRow[];
+  /** False when there were more Bots than one page reads. */
+  complete: boolean;
   /** mine: the person's own skill exists; taken: a skill with that slug that isn't theirs. */
   skill: "mine" | "missing" | "taken" | "unknown";
   done?: string;
@@ -34,6 +40,14 @@ const DONE: Record<string, string> = {
     "OpenBot didn't let that change through: this Bot's instructions may be set in the deployment's package, or need its owner or a Bot admin. Nothing was changed.",
   taken:
     "Someone already has a skill called /plan-first, so it wasn't replaced.",
+  changed:
+    "That Bot's instructions changed while you were switching, so nothing was written. Look at them again and switch once more if you still want to.",
+  damaged:
+    "That Bot's instructions have a damaged plan-first block, so nothing was changed. Fix it in OpenBot first.",
+  empty:
+    "That Bot's instructions are empty. Write what it should do in OpenBot first; plan-first is added to its instructions, not in place of them.",
+  elsewhere:
+    "That Bot keeps its instructions on a screen of its own in OpenBot, so nothing was changed.",
   failed: "That change didn't go through. Try again.",
 };
 
@@ -56,6 +70,8 @@ export function renderPage(p: Page, csrf: string): string {
       if ("unavailable" in b.state)
         return `<li id="b-${esc(b.id)}"><h3>${link}</h3><p class="muted">${esc(b.state.unavailable)}</p></li>`;
       const at = `/bots/${encodeURIComponent(b.id)}/plan-first`;
+      if (!b.state.on && b.state.empty)
+        return `<li id="b-${esc(b.id)}"><h3>${link}</h3><p><span class="state">Plan first: Off</span> <span class="muted">Its instructions are empty: write what it should do in OpenBot first.</span></p></li>`;
       const control = b.state.on
         ? form(at, "Turn off", '<input type="hidden" name="to" value="off">')
         : form(at, "Turn on", '<input type="hidden" name="to" value="on">');
@@ -112,6 +128,7 @@ ol{padding-inline-start:20px}
 <div role="status" aria-live="polite">${flash ? `<p class="status">${esc(flash)}</p>` : ""}</div>
 <h2>Always plan first</h2>
 <p class="muted">Turn it on for a Bot that should plan every job that changes something. It's written into the Bot's standing instructions, and turning it off takes out exactly what it added.</p>
+${p.complete ? "" : `<p class="muted">You can manage more Bots than one page reads, so some aren't listed.</p>`}
 ${p.error ? `<p class="muted">${esc(p.error)}</p>` : p.bots.length ? `<ul class="bots">${rows}</ul>` : `<p class="muted">You don't own any Bots yet.</p>`}
 <h2>Plan one request: /plan-first</h2>
 ${skill}

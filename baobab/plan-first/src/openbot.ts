@@ -18,6 +18,7 @@ import {
 } from "../../../app/src/lib/api/generated/bot-instructions-and-skills/bot-instructions-and-skills.zod";
 import {
   GetBotResponse,
+  ListBotsResponse,
   UpdateBotResponse,
 } from "../../../app/src/lib/api/generated/bots/bots.zod";
 import { GetPersonResponse } from "../../../app/src/lib/api/generated/people/people.zod";
@@ -25,7 +26,12 @@ import {
   GetSkillResponse,
   ReplaceSkillResponse,
 } from "../../../app/src/lib/api/generated/skills/skills.zod";
-import { OpenBotError, OpenBot as Reader } from "../../fleet/src/openbot";
+import {
+  CONCURRENCY,
+  mapLimit,
+  OpenBotError,
+  OpenBot as Reader,
+} from "../../fleet/src/openbot";
 
 export { OpenBotError };
 
@@ -37,6 +43,13 @@ export type Instructions = {
 };
 
 const DESCRIPTION_MAX = 5000;
+const MAX_PAGES = 20;
+
+/** A Bot that keeps its instructions somewhere this page can't write, such as the Chief of Staff. */
+export class InstructionsElsewhere extends Error {}
+
+/** One Bot the person can manage, and whether it's theirs: null when that couldn't be checked. */
+export type Candidate = { id: string; name: string; owned: boolean | null };
 
 export class OpenBot extends Reader {
   readonly #base: string;
@@ -100,6 +113,64 @@ export class OpenBot extends Reader {
     return person.id;
   }
 
+  /**
+   * Whether the Bot is the person's own now: their role on it is owner (getBot's viewerAccess, where
+   * Bot Admin is on); without Bot Admin ownership can't be handed on, so whoever made it.
+   */
+  async owns(botId: string): Promise<boolean> {
+    const { bot } = await this.#call(
+      "getBot",
+      "GET",
+      `/bots/${encodeURIComponent(botId)}`,
+      GetBotResponse,
+    );
+    if (bot.systemOwned || bot.ownerless || !bot.canManage) return false;
+    return bot.viewerAccess ? bot.viewerAccess.role === "owner" : bot.mine;
+  }
+
+  /**
+   * The person-owned Bots the person can manage, shown and hidden, each checked for ownership on its
+   * own, so one Bot that can't be checked doesn't take the others with it.
+   */
+  async candidates(): Promise<{ bots: Candidate[]; complete: boolean }> {
+    const listed = new Map<string, string>();
+    let complete = true;
+    for (const hidden of ["false", "true"]) {
+      let cursor: string | undefined;
+      let n = 0;
+      for (; n < MAX_PAGES; n++) {
+        const url = new URLSearchParams({ hidden, limit: "100" });
+        if (cursor) url.set("cursor", cursor);
+        const page = await this.#call(
+          "listBots",
+          "GET",
+          `/bots?${url}`,
+          ListBotsResponse,
+        );
+        for (const b of page.bots)
+          if (b.canManage && !b.systemOwned && !b.ownerless)
+            listed.set(b.id, b.name);
+        if (!page.nextCursor) break;
+        cursor = page.nextCursor;
+      }
+      if (n === MAX_PAGES) complete = false;
+    }
+    const ids = [...listed.keys()];
+    const owned = await mapLimit(ids, CONCURRENCY, (id) =>
+      this.owns(id).catch(() => null),
+    );
+    return {
+      bots: ids
+        .map((id, i) => ({
+          id,
+          name: listed.get(id) as string,
+          owned: owned[i] ?? null,
+        }))
+        .filter((b) => b.owned !== false),
+      complete,
+    };
+  }
+
   /** Where the Bot's standing instructions are now, and what they say. */
   async instructions(botId: string): Promise<Instructions> {
     const id = encodeURIComponent(botId);
@@ -110,7 +181,9 @@ export class OpenBot extends Reader {
         `/bots/${id}/determined`,
         GetBotDeterminedResponse,
       );
-      if (d.instructions.supported && d.instructions.edited)
+      // A Bot that follows no INSTRUCTIONS.md keeps them elsewhere, and its other fields aren't read.
+      if (!d.instructions.supported) throw new InstructionsElsewhere();
+      if (d.instructions.edited)
         return {
           where: "file",
           text: d.instructions.text,

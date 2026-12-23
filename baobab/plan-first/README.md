@@ -16,7 +16,20 @@ Two ways to use it:
   markers; turning it off takes out exactly that block and nothing else. It is written where the
   Bot reads its instructions: its INSTRUCTIONS.md if someone has edited that (Bot Admin), otherwise
   its description, or the starter Bot's own instructions, so it never moves a Bot from one to the
-  other. A Bot whose instructions come from the deployment's package can't be switched here.
+  other. Turning it off gives back the very same text, whitespace included.
+
+  It leaves a Bot alone, and says why, when:
+  - its instructions come from the deployment's package, or it keeps them on a screen of its own
+    (the Chief of Staff);
+  - its instructions are empty (OpenBot accepts no empty instructions, so plan-first couldn't come
+    off again): write what it should do first;
+  - they hold a damaged plan-first block (a marker missing or repeated), so no text between stray
+    markers can be lost;
+  - they changed between the switch reading them and writing (someone edited them meanwhile): the
+    edit is kept, and you switch again if you still want to.
+
+  Each Bot's ownership is checked on its own, so a Bot that can't be checked says so in its row and
+  the others keep their switches.
 - **For one request: `/plan-first`.** Install it from the page as your own skill, put it on the Bots
   you want it on (Skills in OpenBot), and type `/plan-first` with a request. The small-business
   package already has it on all its roles.
@@ -38,7 +51,7 @@ bun run --filter @baobab/plan-first start
 | `OPENBOT_URL` | required | Where the page reaches OpenBot's API: `https://`, or `http://` on this machine. |
 | `OPENBOT_API_KEY` | required | An API key made by the person whose Bots it lists (Settings → API keys). |
 | `OPENBOT_ORGANIZATION` | `default` | Which organization, by id or slug. |
-| `OPENBOT_PUBLIC_URL` | `OPENBOT_URL` | Where people open OpenBot, for the links to each Bot and the skill. |
+| `OPENBOT_PUBLIC_URL` | `OPENBOT_URL` | Where people open OpenBot, for the links to each Bot and the skill. Any path it's served under is kept. |
 | `PLANFIRST_PUBLIC_URL` | none | Where people open this page, when a TLS proxy forwards to it from another address. |
 | `PLANFIRST_ALLOW_HTTP` | none | `1` allows plain http to another host, on a private network you trust only. |
 | `PORT` | `4650` | Where it listens. |
@@ -46,3 +59,7 @@ bun run --filter @baobab/plan-first start
 
 Serve it behind TLS. Every switch carries a token only the page hands out, and a switch from another
 origin is refused.
+
+Installing `/plan-first` never replaces a skill of that name someone else owns: it checks, and
+checks again just before writing. OpenBot has no create-only-if-missing for skills, so a skill
+someone else creates in the moment between those two checks is the one case it can't rule out.

@@ -25,24 +25,57 @@ Plan first (switched on for this Bot).
 ${PROCEDURE}
 ${END}`;
 
-export const hasPlanFirst = (instructions: string) =>
-  instructions.includes(START) && instructions.includes(END);
+/** What separates the block from the instructions before it, so it comes off exactly. */
+const SEPARATOR = "\n\n";
 
-/** The instructions with the block added at the end, once. */
-export function withPlanFirst(instructions: string): string {
-  if (hasPlanFirst(instructions)) return instructions;
-  const body = instructions.trimEnd();
-  return body ? `${body}\n\n${BLOCK}` : BLOCK;
+const count = (text: string, mark: string) => text.split(mark).length - 1;
+
+/**
+ * on: one well-formed block; off: no marker at all; damaged: a marker without its partner, more than
+ * one block, or an end before its start. A damaged block is never added to or taken from, so text
+ * between stray markers can't be lost.
+ */
+export function planFirstState(instructions: string): "on" | "off" | "damaged" {
+  const starts = count(instructions, START);
+  const ends = count(instructions, END);
+  if (starts === 0 && ends === 0) return "off";
+  if (
+    starts === 1 &&
+    ends === 1 &&
+    instructions.indexOf(START) < instructions.indexOf(END)
+  )
+    return "on";
+  return "damaged";
 }
 
-/** The instructions with the block taken out, and nothing else changed. */
-export function withoutPlanFirst(instructions: string): string {
-  const start = instructions.indexOf(START);
-  const end = instructions.indexOf(END);
-  if (start < 0 || end < start) return instructions;
-  const before = instructions.slice(0, start).replace(/\s+$/, "");
-  const after = instructions.slice(end + END.length).replace(/^\s+/, "");
-  return [before, after].filter(Boolean).join("\n\n");
+export const hasPlanFirst = (instructions: string) =>
+  planFirstState(instructions) === "on";
+
+/**
+ * The instructions with the block added at the end, after a blank line, and nothing else touched;
+ * null when they are empty (OpenBot accepts no empty instructions, so it couldn't be taken off again)
+ * or the markers are damaged.
+ */
+export function withPlanFirst(instructions: string): string | null {
+  const state = planFirstState(instructions);
+  if (state === "on") return instructions;
+  if (state === "damaged" || !instructions.trim()) return null;
+  return `${instructions}${SEPARATOR}${BLOCK}`;
+}
+
+/**
+ * The instructions with the block and the blank line before it taken out, so turning plan-first on and
+ * off gives back the very same text; null when the markers are damaged.
+ */
+export function withoutPlanFirst(instructions: string): string | null {
+  const state = planFirstState(instructions);
+  if (state === "off") return instructions;
+  if (state === "damaged") return null;
+  let start = instructions.indexOf(START);
+  const end = instructions.indexOf(END) + END.length;
+  if (instructions.slice(start - SEPARATOR.length, start) === SEPARATOR)
+    start -= SEPARATOR.length;
+  return instructions.slice(0, start) + instructions.slice(end);
 }
 
 /** The `/plan-first` skill: the same procedure, for the one request it's used with. */
@@ -51,5 +84,5 @@ export const SKILL = {
   title: "Plan first",
   summary:
     "Plan this request and wait for my go-ahead before changing anything.",
-  instructions: `For this request, plan before you act. ${PROCEDURE.replace(/\nA request that only reads[^\n]*$/, "")}`,
+  instructions: `For this request, plan before you act. ${PROCEDURE}`,
 };

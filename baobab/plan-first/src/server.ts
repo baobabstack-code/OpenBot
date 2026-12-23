@@ -10,10 +10,10 @@ import {
   sameSite,
 } from "../../catch-up/src/web";
 import { CONCURRENCY, mapLimit } from "../../fleet/src/openbot";
-import { type OpenBot, OpenBotError } from "./openbot";
+import { InstructionsElsewhere, type OpenBot, OpenBotError } from "./openbot";
 import { type BotRow, renderPage } from "./page";
 import {
-  hasPlanFirst,
+  planFirstState,
   SKILL,
   withoutPlanFirst,
   withPlanFirst,
@@ -26,10 +26,13 @@ export type PlanFirstServerConfig = {
   publicUrl?: string;
 };
 
-const unavailable = (e: unknown) =>
-  e instanceof OpenBotError && (e.status === 403 || e.status === 404)
-    ? "You can't change this Bot's instructions from here."
-    : "Couldn't read this Bot's instructions from OpenBot. Reload to try again.";
+function unavailable(e: unknown): string {
+  if (e instanceof InstructionsElsewhere)
+    return "This Bot keeps its instructions on a screen of its own in OpenBot, so plan-first can't be switched here.";
+  if (e instanceof OpenBotError && (e.status === 403 || e.status === 404))
+    return "You can't change this Bot's instructions from here.";
+  return "Couldn't read this Bot's instructions from OpenBot. Reload to try again.";
+}
 
 export function planFirstHandler(config: PlanFirstServerConfig) {
   const csrf = formToken();
@@ -38,6 +41,39 @@ export function planFirstHandler(config: PlanFirstServerConfig) {
       status: 303,
       headers: { location: `/?done=${done}`, ...SECURITY },
     });
+
+  async function install(): Promise<string> {
+    const mine = async () => {
+      const [held, me] = await Promise.all([
+        config.openbot.skill(SKILL.slug),
+        config.openbot.myId(),
+      ]);
+      return !held || held.ownerId === me;
+    };
+    if (!(await mine())) return "taken";
+    // Looked at again just before writing. OpenBot has no create-only-if-missing for a skill, so a
+    // skill made by someone else in the moment between is the one case this can't rule out.
+    if (!(await mine())) return "taken";
+    await config.openbot.writeSkill(SKILL);
+    return "installed";
+  }
+
+  async function toggle(botId: string, to: "on" | "off"): Promise<string> {
+    if (!(await config.openbot.owns(botId))) return "refused";
+    const read = await config.openbot.instructions(botId);
+    const next =
+      to === "on" ? withPlanFirst(read.text) : withoutPlanFirst(read.text);
+    if (next === null)
+      return planFirstState(read.text) === "damaged" ? "damaged" : "empty";
+    if (next === read.text) return to;
+    if (next.length > read.maxLength) return "too-long";
+    // Read again just before writing: an edit made meanwhile is never overwritten.
+    const again = await config.openbot.instructions(botId);
+    if (again.text !== read.text || again.where !== read.where)
+      return "changed";
+    await config.openbot.writeInstructions(botId, read.where, next);
+    return to;
+  }
 
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
@@ -53,13 +89,7 @@ export function planFirstHandler(config: PlanFirstServerConfig) {
 
       if (url.pathname === "/skill") {
         try {
-          const [held, me] = await Promise.all([
-            config.openbot.skill(SKILL.slug),
-            config.openbot.myId(),
-          ]);
-          if (held && held.ownerId !== me) return back("taken");
-          await config.openbot.writeSkill(SKILL);
-          return back("installed");
+          return back(await install());
         } catch (e) {
           console.error(
             `plan-first: installing the skill failed: ${e instanceof Error ? e.message : e}`,
@@ -74,20 +104,12 @@ export function planFirstHandler(config: PlanFirstServerConfig) {
       const to = String(form.get("to") ?? "");
       if (to !== "on" && to !== "off") return back("failed");
       try {
-        // Only a Bot the person owns, read fresh: the change goes where the Bot reads now.
-        const { bots } = await config.openbot.ownedBots();
-        if (!bots.some((b) => b.id === botId)) return back("refused");
-        const now = await config.openbot.instructions(botId);
-        const next =
-          to === "on" ? withPlanFirst(now.text) : withoutPlanFirst(now.text);
-        if (next.length > now.maxLength) return back("too-long");
-        if (next !== now.text)
-          await config.openbot.writeInstructions(botId, now.where, next);
-        return back(to);
+        return back(await toggle(botId, to));
       } catch (e) {
         console.error(
           `plan-first: turning ${to} for Bot ${botId} failed: ${e instanceof Error ? e.message : e}`,
         );
+        if (e instanceof InstructionsElsewhere) return back("elsewhere");
         return back(
           e instanceof OpenBotError && (e.status === 403 || e.status === 409)
             ? "refused"
@@ -106,18 +128,40 @@ export function planFirstHandler(config: PlanFirstServerConfig) {
       });
     const done = url.searchParams.get("done") ?? undefined;
     let bots: BotRow[];
+    let complete = true;
     try {
-      const owned = await config.openbot.ownedBots();
+      const found = await config.openbot.candidates();
+      complete = found.complete;
       bots = await mapLimit(
-        owned.bots,
+        found.bots,
         CONCURRENCY,
         async (b): Promise<BotRow> => {
-          try {
-            const i = await config.openbot.instructions(b.id);
+          if (b.owned === null)
             return {
               id: b.id,
               name: b.name,
-              state: { on: hasPlanFirst(i.text), where: i.where },
+              state: {
+                unavailable:
+                  "Couldn't check whether this Bot is yours. Reload to try again.",
+              },
+            };
+          try {
+            const i = await config.openbot.instructions(b.id);
+            const state = planFirstState(i.text);
+            return {
+              id: b.id,
+              name: b.name,
+              state:
+                state === "damaged"
+                  ? {
+                      unavailable:
+                        "Its instructions have a damaged plan-first block (a marker is missing or repeated). Fix it in OpenBot before switching here.",
+                    }
+                  : {
+                      on: state === "on",
+                      where: i.where,
+                      empty: !i.text.trim(),
+                    },
             };
           } catch (e) {
             return {
@@ -136,6 +180,7 @@ export function planFirstHandler(config: PlanFirstServerConfig) {
         renderPage(
           {
             bots: [],
+            complete: true,
             skill: "unknown",
             done,
             openbotUrl: config.openbotUrl,
@@ -155,7 +200,10 @@ export function planFirstHandler(config: PlanFirstServerConfig) {
       skill = !held ? "missing" : held.ownerId === me ? "mine" : "taken";
     } catch {}
     return html(
-      renderPage({ bots, skill, done, openbotUrl: config.openbotUrl }, csrf),
+      renderPage(
+        { bots, complete, skill, done, openbotUrl: config.openbotUrl },
+        csrf,
+      ),
     );
   };
 }

@@ -20,8 +20,11 @@ import {
 import { OpenBot } from "../src/openbot";
 import {
   BLOCK,
+  END,
   PROCEDURE,
+  planFirstState,
   SKILL,
+  START,
   withoutPlanFirst,
   withPlanFirst,
 } from "../src/procedure";
@@ -53,7 +56,19 @@ type FakeBot = {
   /** Set up in the deployment's package: changes are refused. */
   packaged?: boolean;
   mine?: boolean;
+  /** Follows no INSTRUCTIONS.md: keeps its instructions on a screen of its own. */
+  elsewhere?: boolean;
+  /** Its own read fails (the ownership check can't be made). */
+  unreadable?: boolean;
 };
+
+/** Changes a Bot's instructions just before OpenBot answers its nth read of its folder. */
+let changeOnRead: {
+  botId: string;
+  read: number;
+  apply: (b: FakeBot) => void;
+} | null;
+let folderReads: Map<string, number>;
 
 let bots: FakeBot[];
 let skills: Map<
@@ -107,6 +122,8 @@ beforeEach(() => {
   ];
   skills = new Map();
   writes = [];
+  changeOnRead = null;
+  folderReads = new Map();
 });
 
 const exampleBot = ex.BotPageLast.value.bots[0];
@@ -172,13 +189,19 @@ beforeAll(() => {
             { status: 403, code: "BOT_ADMIN_OFF" },
             { status: 403 },
           );
+        if (req.method === "GET") {
+          const n = (folderReads.get(b.id) ?? 0) + 1;
+          folderReads.set(b.id, n);
+          if (changeOnRead?.botId === b.id && changeOnRead.read === n)
+            changeOnRead.apply(b);
+        }
         if (req.method === "PUT") {
           writes.push({ op: "replaceBotInstructions", botId: b.id, body });
           b.file = (body as { text: string }).text;
         }
         const instructions = {
           path: "INSTRUCTIONS.md",
-          supported: true,
+          supported: !b.elsewhere,
           text: b.file ?? b.instructions ?? b.description,
           edited: b.file !== undefined,
           editedBy: null,
@@ -201,6 +224,8 @@ beforeAll(() => {
           (x) => x.id === decodeURIComponent(m?.[1] as string),
         );
         if (!b) return new Response("not found", { status: 404 });
+        if (b.unreadable && req.method === "GET")
+          return new Response("unavailable", { status: 503 });
         if (req.method === "PATCH") {
           if (b.packaged)
             return Response.json(
@@ -308,21 +333,34 @@ async function post(h: ReturnType<typeof handler>, doc: Doc, selector: string) {
   );
 }
 
-test("turning plan-first on and off adds and removes exactly its block, leaving the rest as it was", () => {
+test("turning plan-first on and off gives back the very same text, and a damaged or empty one is left alone", () => {
   for (const original of [
     "You draft quotes.\nNever send.",
-    "",
-    "One line.\n\n\nWith blank lines kept inside.\n",
+    "Trailing space and newline \n",
+    "One line.\n\n\nWith blank lines kept inside.\n\n",
   ]) {
-    const on = withPlanFirst(original);
+    const on = withPlanFirst(original) as string;
     expect(on).toContain(BLOCK);
     expect(withPlanFirst(on)).toBe(on);
-    expect(withoutPlanFirst(on)).toBe(original.trimEnd());
+    expect(withoutPlanFirst(on)).toBe(original);
   }
+  // Empty instructions can't take it: OpenBot accepts no empty instructions, so it couldn't come off.
+  expect(withPlanFirst("")).toBeNull();
+  expect(withPlanFirst("  \n")).toBeNull();
+  // A stray marker, or two blocks, is damaged: nothing is added or taken, so no text between is lost.
+  const stray = `Keep this.\n${START}\nAnd this, which a careless removal would take.`;
+  expect(planFirstState(stray)).toBe("damaged");
+  expect(withPlanFirst(stray)).toBeNull();
+  expect(withoutPlanFirst(stray)).toBeNull();
+  expect(planFirstState(`${END}\nBackwards\n${START}`)).toBe("damaged");
+  expect(planFirstState(`${BLOCK}\n${BLOCK}`)).toBe("damaged");
+
   expect(PROCEDURE).toContain("ask_person");
   expect(SKILL.instructions).toContain(
     "Change nothing until the person chooses Go ahead",
   );
+  // One request that only reads needs no plan, in the skill as in the switch.
+  expect(SKILL.instructions).toContain("needs no plan");
 });
 
 test("the switch writes where each Bot reads its instructions, and the page says it's on", async () => {
@@ -479,4 +517,97 @@ test("a Bot's name is shown as text, and the page asks for its password", async 
     "<img src=x onerror=alert(1)>",
   );
   expect((await handler()(new Request(`${ORIGIN}/`))).status).toBe(401);
+});
+
+test("an edit made while switching isn't overwritten", async () => {
+  // Between the switch's first read and its write, someone edits the Estimator's INSTRUCTIONS.md.
+  changeOnRead = {
+    botId: "estimator",
+    read: 3, // the page's read, the switch's first, then its check just before writing
+    apply: (b) => {
+      b.file = "Edited meanwhile by a Bot admin.";
+    },
+  };
+  const h = handler();
+  const { doc } = await open(h);
+  const res = await post(h, doc, "#b-estimator form");
+  expect(res.headers.get("location")).toBe("/?done=changed");
+  expect(writes).toEqual([]);
+  expect(bots.find((b) => b.id === "estimator")?.file).toBe(
+    "Edited meanwhile by a Bot admin.",
+  );
+});
+
+test("a Bot that keeps its instructions elsewhere, one with a damaged block, and one with empty instructions are never switched", async () => {
+  bots.push(
+    {
+      id: "chief",
+      name: "Chief of Staff",
+      description: "Brings you what needs you.",
+      botAdmin: true,
+      elsewhere: true,
+    },
+    {
+      id: "damaged",
+      name: "Damaged",
+      description: `Keep this.\n${START}\nAnd this.`,
+      botAdmin: false,
+    },
+    {
+      id: "blank",
+      name: "Blank",
+      description: "x",
+      instructions: "",
+      botAdmin: false,
+    },
+  );
+  const h = handler();
+  const { doc, state } = await open(h);
+  expect(state("chief")).toContain(
+    "keeps its instructions on a screen of its own",
+  );
+  expect(state("damaged")).toContain("damaged plan-first block");
+  expect(doc.querySelector("#b-blank")?.textContent).toContain(
+    "Its instructions are empty",
+  );
+  for (const [id, done] of [
+    ["chief", "elsewhere"],
+    ["damaged", "damaged"],
+    ["blank", "empty"],
+  ] as const) {
+    const csrf =
+      doc.querySelector('input[name="csrf"]')?.getAttribute("value") ?? "";
+    const res = await h(
+      new Request(`${ORIGIN}/bots/${id}/plan-first`, {
+        method: "POST",
+        headers: {
+          ...auth,
+          origin: ORIGIN,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ csrf, to: "on" }),
+      }),
+    );
+    expect(res.headers.get("location")).toBe(`/?done=${done}`);
+  }
+  expect(writes).toEqual([]);
+});
+
+test("one Bot that can't be checked says so in its row, and every other Bot still has its switch", async () => {
+  bots.push({
+    id: "flaky",
+    name: "Flaky",
+    description: "Sometimes unreachable.",
+    botAdmin: false,
+    unreadable: true,
+  });
+  const h = handler();
+  const { doc, state } = await open(h);
+  expect(state("flaky")).toContain("Couldn't check whether this Bot is yours");
+  expect(doc.querySelector("#b-estimator form button")?.textContent).toBe(
+    "Turn on",
+  );
+  expect(
+    (await post(h, doc, "#b-estimator form")).headers.get("location"),
+  ).toBe("/?done=on");
 });

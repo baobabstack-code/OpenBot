@@ -54,7 +54,10 @@ const server = Bun.serve({
       process.env.OPENBOT_ORGANIZATION || "default",
     ),
     password,
-    openbotUrl: process.env.OPENBOT_PUBLIC_URL || openbotUrl.origin,
+    // Links keep any path OpenBot is served under, such as https://example.com/openbot.
+    openbotUrl:
+      process.env.OPENBOT_PUBLIC_URL ||
+      openbotUrl.toString().replace(/\/+$/, ""),
     publicUrl,
   }),
 });

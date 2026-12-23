@@ -389,5 +389,6 @@ skills:
       with the choices Go ahead, Change it and Cancel. 4. Change nothing until the person chooses
       Go ahead. If they choose Change it, revise the plan and ask again. If they cancel, stop.
       5. Then carry out the plan as agreed. If you find you need to do something it didn't say,
-      stop and ask again.
+      stop and ask again. A request that only reads, looks something up or answers a question needs
+      no plan.
     tools: []
