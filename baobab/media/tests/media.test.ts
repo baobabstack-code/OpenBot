@@ -1,5 +1,13 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -32,6 +40,7 @@ let speechRequests: Record<string, unknown>[];
 let operationDone: boolean;
 let operationError: string | null;
 let speechFails: boolean;
+let speechDelayMs: number;
 let downloads: number;
 
 beforeEach(() => {
@@ -40,6 +49,7 @@ beforeEach(() => {
   operationDone = false;
   operationError = null;
   speechFails = false;
+  speechDelayMs = 0;
   downloads = 0;
 });
 
@@ -113,6 +123,7 @@ beforeAll(async () => {
       )
         return new Response("not found", { status: 404 });
       speechRequests.push(await req.json());
+      if (speechDelayMs) await Bun.sleep(speechDelayMs);
       if (speechFails)
         return Response.json(
           {
@@ -141,21 +152,29 @@ const LIMITS: Limits = {
   maxMaking: 2,
   maxSpeechChars: 500,
   dailySpeechChars: 1000,
+  maxSpeaking: 4,
 };
 
 /** A fresh service, with its own store and clock, served over HTTP. */
 async function service(
-  opts: { limits?: Partial<Limits>; now?: () => Date; guarded?: boolean } = {},
+  opts: {
+    limits?: Partial<Limits>;
+    now?: () => Date;
+    guarded?: boolean;
+    publicUrl?: string;
+    /** Another replica's folder, shared. */
+    dir?: string;
+  } = {},
 ) {
   const store = new MediaStore(
-    await mkdtemp(join(dir, "s-")),
+    opts.dir ?? (await mkdtemp(join(dir, "s-"))),
     7 * 86_400_000,
     opts.now,
   );
   await store.init();
   const media = mediaService({
     store,
-    publicUrl: "https://media.example.com/",
+    publicUrl: opts.publicUrl ?? "https://media.example.com/",
     key: KEY,
     video: videoModel("google:veo-3.1-fast-generate-preview", {
       baseURL: `${google.url}v1beta`,
@@ -212,7 +231,7 @@ async function service(
       media.fetch(
         new Request(
           link.replace(
-            "https://media.example.com",
+            new URL(opts.publicUrl ?? "https://media.example.com").origin,
             `http://127.0.0.1:${http.port}`,
           ),
           init,
@@ -313,7 +332,8 @@ test("a video is made in the background: the link comes at once, its page says i
   res = await s.open(url);
   doc = parse(await res.text());
   const src = doc.querySelector("video")?.getAttribute("src") as string;
-  expect(src).toMatch(/^\/m\/[A-Za-z0-9_-]{43}\/file$/);
+  // Relative to the page, so it opens under whatever path the service is served at.
+  expect(new URL(src, url).toString()).toBe(`${url}/file`);
   expect(doc.querySelector('meta[http-equiv="refresh"]')).toBeNull();
   // What was asked is shown, escaped.
   expect(doc.querySelector(".asked")?.textContent).toBe(
@@ -325,11 +345,11 @@ test("a video is made in the background: the link comes at once, its page says i
   expect(status2.content[0]?.text).toContain(url);
 
   // The file plays and seeks: whole, by range, and as a download.
-  const file = await s.open(`https://media.example.com${src}`);
+  const file = await s.open(new URL(src, url).toString());
   expect(file.headers.get("content-type")).toBe("video/mp4");
   expect(file.headers.get("accept-ranges")).toBe("bytes");
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(VIDEO_BYTES);
-  const part = await s.open(`https://media.example.com${src}`, {
+  const part = await s.open(new URL(src, url).toString(), {
     headers: { range: "bytes=100-199" },
   });
   expect(part.status).toBe(206);
@@ -339,7 +359,7 @@ test("a video is made in the background: the link comes at once, its page says i
   expect(new Uint8Array(await part.arrayBuffer())).toEqual(
     VIDEO_BYTES.slice(100, 200),
   );
-  const tail = await s.open(`https://media.example.com${src}`, {
+  const tail = await s.open(new URL(src, url).toString(), {
     headers: { range: "bytes=-10" },
   });
   expect(new Uint8Array(await tail.arrayBuffer())).toEqual(
@@ -347,12 +367,12 @@ test("a video is made in the background: the link comes at once, its page says i
   );
   expect(
     (
-      await s.open(`https://media.example.com${src}`, {
+      await s.open(new URL(src, url).toString(), {
         headers: { range: "bytes=99999-" },
       })
     ).status,
   ).toBe(416);
-  const down = await s.open(`https://media.example.com${src}?download`);
+  const down = await s.open(`${new URL(src, url)}?download`);
   expect(down.headers.get("content-disposition")).toStartWith("attachment;");
   await s.done();
 });
@@ -370,6 +390,7 @@ test("a video the provider refuses says why on its page and to the Bot, without 
     "the failure",
   );
   const status = await s.call("media_status", { link: url });
+  expect(status.isError).toBe(true);
   expect(status.structuredContent?.status).toBe("failed");
   expect(status.content[0]?.text).toContain("blocked by safety filters");
   const page = await (await s.open(url)).text();
@@ -391,8 +412,8 @@ test("video is held to its limits: length per video, seconds per day, and how ma
   // Three asked at once, with room for two by the day's seconds (20): two made, one refused.
   s = await service({ limits: { maxMaking: 5 } });
   const results = await Promise.all(
-    [1, 2, 3].map(() =>
-      s.call("generate_video", { prompt: "A cat", seconds: 8 }),
+    [1, 2, 3].map((n) =>
+      s.call("generate_video", { prompt: `A cat, take ${n}`, seconds: 8 }),
     ),
   );
   expect(results.filter((r) => !r.isError)).toHaveLength(2);
@@ -437,7 +458,9 @@ test("spoken audio is made at once, in the usual voice unless named, and opens w
   expect(doc.querySelector(".asked")?.textContent).toBe(
     "Your quote for the Riverside fence is ready.",
   );
-  const file = await s.open(`https://media.example.com${src}`);
+  const file = await s.open(
+    new URL(src, r.structuredContent?.url as string).toString(),
+  );
   expect(file.headers.get("content-type")).toBe("audio/mpeg");
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(AUDIO_BYTES);
 
@@ -564,4 +587,182 @@ test("left to itself, the download refuses a provider that points it at this net
   expect((await s.store.get(id))?.error).toContain("not allowed");
   expect(downloads).toBe(0);
   await s.done();
+});
+
+test("the same ask again, as when an answer is lost and retried, gets the same media and costs nothing more", async () => {
+  const s = await service();
+  const first = await s.call("generate_video", {
+    prompt: "A paving crew",
+    seconds: 6,
+  });
+  const again = await s.call("generate_video", {
+    prompt: "A paving crew",
+    seconds: 6,
+  });
+  expect(again.structuredContent?.url).toBe(first.structuredContent?.url);
+  await until(() => veoRequests.length === 1, "one video");
+  // Asked differently, it's a new video.
+  const other = await s.call("generate_video", {
+    prompt: "A paving crew",
+    seconds: 4,
+  });
+  expect(other.structuredContent?.url).not.toBe(first.structuredContent?.url);
+  expect(await s.store.usedToday("video")).toBe(10);
+
+  const a = await s.call("generate_speech", { text: "Your quote is ready." });
+  const b = await s.call("generate_speech", { text: "Your quote is ready." });
+  expect(b.structuredContent?.url).toBe(a.structuredContent?.url);
+  expect(speechRequests).toHaveLength(1);
+  operationDone = true;
+  await s.done();
+});
+
+test("only so much speech is made at once, so a burst of small asks can't swamp the provider", async () => {
+  speechDelayMs = 150;
+  const s = await service({ limits: { maxSpeaking: 1 } });
+  const [one, two] = await Promise.all([
+    s.call("generate_speech", { text: "First." }),
+    (async () => {
+      await until(() => speechRequests.length === 1, "the first to start");
+      return s.call("generate_speech", { text: "Second." });
+    })(),
+  ]);
+  expect(one.isError).toBeFalsy();
+  expect(two.isError).toBe(true);
+  expect(two.content[0]?.text).toContain("busy");
+  expect(speechRequests).toHaveLength(1);
+  await s.done();
+});
+
+test("replicas sharing the folder take turns on the limits, so together they stay within them", async () => {
+  const shared = await mkdtemp(join(dir, "shared-"));
+  // Room for exactly one 8-second video today, and four replicas asked at the same moment.
+  const replicas = await Promise.all(
+    [1, 2, 3, 4].map(() =>
+      service({ dir: shared, limits: { maxMaking: 5, dailyVideoSeconds: 8 } }),
+    ),
+  );
+  const results = await Promise.all(
+    replicas.map((r, n) =>
+      r.call("generate_video", { prompt: `From replica ${n}`, seconds: 8 }),
+    ),
+  );
+  expect(results.filter((r) => !r.isError)).toHaveLength(1);
+  // The link made by one opens on another.
+  const made = results.find((r) => !r.isError)?.structuredContent
+    ?.url as string;
+  expect(
+    (await (replicas[3] as (typeof replicas)[number]).open(made)).status,
+  ).toBe(200);
+  operationDone = true;
+  for (const r of replicas) await r.done();
+});
+
+test("when a record can't be read, nothing is made rather than the limits read as unused", async () => {
+  const s = await service();
+  // A record the disk won't give back (here a folder where its file should be): reading it fails,
+  // though listing the folder and writing to it still work.
+  await mkdir(join(s.store.dir, `${"D".repeat(43)}.json`));
+  const r = await s.call("generate_video", { prompt: "Anything" });
+  expect(r.isError).toBe(true);
+  expect(r.content[0]?.text).toContain("couldn't check today's limits");
+  const sp = await s.call("generate_speech", { text: "Anything." });
+  expect(sp.isError).toBe(true);
+  expect(veoRequests).toHaveLength(0);
+  expect(speechRequests).toHaveLength(0);
+  await s.done();
+});
+
+test("a file finished just before a crash is found with its record, and files a stopped process left are swept", async () => {
+  const s = await service();
+  // Stopped after the file was in place, before the record said so.
+  const m = await s.store.create("speech", "Recovered.", 10);
+  await writeFile(join(s.store.dir, `${m.id}.bin`), AUDIO_BYTES);
+  await writeFile(
+    join(s.store.dir, `${m.id}.next`),
+    JSON.stringify({
+      ...m,
+      status: "ready",
+      mediaType: "audio/mpeg",
+      sizeBytes: AUDIO_BYTES.length,
+    }),
+  );
+  const got = await s.store.get(m.id);
+  expect(got?.status).toBe("ready");
+  const file = await s.open(`https://media.example.com/m/${m.id}/file`);
+  expect(new Uint8Array(await file.arrayBuffer())).toEqual(AUDIO_BYTES);
+
+  // A half-written file from an hour ago is swept; one being written now is left alone.
+  const old = join(s.store.dir, `${"B".repeat(43)}.bin.abc123.part`);
+  const fresh = join(s.store.dir, `${"C".repeat(43)}.bin.def456.part`);
+  await writeFile(old, "x");
+  await writeFile(fresh, "y");
+  const hourAgo = new Date(Date.now() - 2 * 3_600_000);
+  await utimes(old, hourAgo, hourAgo);
+  await s.store.sweep();
+  const left = await readdir(s.store.dir);
+  expect(left).not.toContain(`${"B".repeat(43)}.bin.abc123.part`);
+  expect(left).toContain(`${"C".repeat(43)}.bin.def456.part`);
+  await s.done();
+});
+
+test("served under a path, every link keeps it, and the routes answer with it or without it", async () => {
+  const s = await service({ publicUrl: "https://example.com/media/" });
+  const r = await s.call("generate_speech", { text: "Under a path." });
+  const url = r.structuredContent?.url as string;
+  expect(url).toMatch(/^https:\/\/example\.com\/media\/m\/[A-Za-z0-9_-]{43}$/);
+  // The proxy forwards the path unchanged…
+  const page = await s.open(url);
+  expect(page.status).toBe(200);
+  const src = parse(await page.text())
+    .querySelector("audio")
+    ?.getAttribute("src") as string;
+  const file = await s.open(new URL(src, url).toString());
+  expect(file.status).toBe(200);
+  expect(new URL(src, url).pathname).toStartWith("/media/m/");
+  // …or strips it.
+  expect((await s.open(url.replace("/media/", "/"))).status).toBe(200);
+  await s.done();
+});
+
+test("only this service's account can read the media folder and its files", async () => {
+  if (process.platform === "win32") return; // Windows keeps files to their owner by its own rules.
+  const s = await service();
+  const r = await s.call("generate_speech", { text: "Private." });
+  const id = (r.structuredContent?.url ?? "").split("/").pop() as string;
+  expect((await stat(s.store.dir)).mode & 0o777).toBe(0o700);
+  expect((await stat(join(s.store.dir, `${id}.bin`))).mode & 0o777).toBe(0o600);
+  expect((await stat(join(s.store.dir, `${id}.json`))).mode & 0o777).toBe(
+    0o600,
+  );
+  await s.done();
+});
+
+test("a download is named for the type it is", async () => {
+  const s = await service();
+  const m = await s.store.create("video", "webm", 1);
+  await s.store.ready(m.id, VIDEO_BYTES, "video/webm");
+  const down = await s.open(
+    `https://media.example.com/m/${m.id}/file?download`,
+  );
+  expect(down.headers.get("content-disposition")).toMatch(
+    /filename="video-[^"]+\.webm"/,
+  );
+  await s.done();
+});
+
+test("keys are removed in the forms providers write them", () => {
+  for (const [raw, kept] of [
+    ['{"error":{"api_key":"abc123","message":"bad"}}', '"api_key":"…"'],
+    [
+      "Incorrect API key provided: sk-proj-abcdefgh12345678. Check it.",
+      "provided: …. Check it.",
+    ],
+    ["key AIzaSyA1234567890abcdefghijklmnop is invalid", "key … is invalid"],
+    ["Authorization: Basic dXNlcjpwYXNz", "Basic …"],
+  ] as const) {
+    const out = inWords(raw);
+    expect(out).toContain(kept);
+    expect(out).not.toMatch(/abc123|sk-proj|AIzaSy|dXNlcjpwYXNz/);
+  }
 });

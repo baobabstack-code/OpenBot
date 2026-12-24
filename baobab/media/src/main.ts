@@ -40,6 +40,8 @@ try {
 } catch {
   fail(`MEDIA_PUBLIC_URL isn't an address: ${publicUrl}`);
 }
+if (parsed.search || parsed.hash)
+  fail("MEDIA_PUBLIC_URL can have a path, but no query or fragment.");
 const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
 if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback))
   fail(
@@ -66,6 +68,20 @@ const store = new MediaStore(
 );
 await store.init();
 
+const limits = {
+  maxVideoSeconds: number("MEDIA_MAX_VIDEO_SECONDS", 8, 1, 60),
+  dailyVideoSeconds: number("MEDIA_DAILY_VIDEO_SECONDS", 120, 1, 100_000),
+  maxMaking: number("MEDIA_MAX_MAKING", 2, 1, 20),
+  maxSpeechChars: number("MEDIA_MAX_SPEECH_CHARS", 4000, 100, 100_000),
+  dailySpeechChars: number(
+    "MEDIA_DAILY_SPEECH_CHARS",
+    100_000,
+    100,
+    10_000_000,
+  ),
+  maxSpeaking: number("MEDIA_MAX_SPEAKING", 4, 1, 50),
+};
+
 const service = mediaService({
   store,
   publicUrl,
@@ -73,18 +89,7 @@ const service = mediaService({
   video: videoSpec ? videoModel(videoSpec) : undefined,
   speech: speechSpec ? speechModel(speechSpec) : undefined,
   defaultVoice: process.env.MEDIA_SPEECH_VOICE || undefined,
-  limits: {
-    maxVideoSeconds: number("MEDIA_MAX_VIDEO_SECONDS", 8, 1, 60),
-    dailyVideoSeconds: number("MEDIA_DAILY_VIDEO_SECONDS", 120, 1, 100_000),
-    maxMaking: number("MEDIA_MAX_MAKING", 2, 1, 20),
-    maxSpeechChars: number("MEDIA_MAX_SPEECH_CHARS", 4000, 100, 100_000),
-    dailySpeechChars: number(
-      "MEDIA_DAILY_SPEECH_CHARS",
-      100_000,
-      100,
-      10_000_000,
-    ),
-  },
+  limits,
 });
 
 // Expired media are deleted every hour, and once now.
@@ -100,8 +105,12 @@ const server = Bun.serve({
   port: Number(process.env.PORT || 4660),
   hostname: process.env.HOST || "127.0.0.1",
   fetch: service.fetch,
-  // The MCP endpoint takes small JSON; nothing posted here needs more.
-  maxRequestBodySize: 256 * 1024,
+  // Room for the longest words a speech call may send, at up to four bytes a character, and the
+  // MCP envelope around them; nothing else posted here is bigger.
+  maxRequestBodySize: Math.max(
+    256 * 1024,
+    limits.maxSpeechChars * 4 + 64 * 1024,
+  ),
   // Speech waits on its provider.
   idleTimeout: 150,
 });

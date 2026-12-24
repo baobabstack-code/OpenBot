@@ -52,11 +52,17 @@ These keep spending in check across every Bot that uses the service:
 - **Per day:** at most `MEDIA_DAILY_VIDEO_SECONDS` seconds of video (120) and
   `MEDIA_DAILY_SPEECH_CHARS` characters of speech (100,000), counted from midnight UTC. Everything
   started counts, finished or not, since a provider may bill a video that fails partway.
-- **At once:** at most `MEDIA_MAX_MAKING` videos being made (2).
+- **At once:** at most `MEDIA_MAX_MAKING` videos (2) and `MEDIA_MAX_SPEAKING` pieces of speech (4)
+  being made, so a burst of small asks can't swamp the provider.
+- **Repeats:** the same ask again within two minutes, as when an answer was lost and the call
+  retried, gets the same link and costs nothing more. Asked differently (another length, shape,
+  voice or style), it's new.
 
-A call past a limit makes nothing and tells the Bot which limit, and when it resets. Requests that
-arrive at the same moment are checked one after another, so together they can't go past a limit.
-A video still "making" after 15 minutes was lost to a restart: it reads as failed and frees its place.
+A call past a limit makes nothing and tells the Bot which limit, and when it resets. Calls are
+checked one after another through a lock in `MEDIA_DIR`, so calls that arrive at the same moment,
+on one replica or several, can't jointly go past a limit. If the folder can't be read, nothing is
+made, rather than the limits reading as unused. A video still "making" after 15 minutes was lost to
+a restart: it reads as failed and frees its place.
 
 ## Providers
 
@@ -90,16 +96,17 @@ bun run --filter @baobab/media start
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `MEDIA_KEY` | required | The key OpenBot sends to `/mcp`, at least 24 characters. |
-| `MEDIA_PUBLIC_URL` | required | Where people open the links: `https://`, or `http://` on this machine. |
+| `MEDIA_PUBLIC_URL` | required | Where people open the links: `https://`, or `http://` on this machine. It may have a path, such as `https://example.com/media`; links keep it, and the service answers with or without it, so your proxy may forward or strip it. No query or fragment. |
 | `MEDIA_VIDEO_MODEL`, `MEDIA_SPEECH_MODEL` | at least one | `provider:model`, as above. |
 | `MEDIA_SPEECH_VOICE` | the provider's | The voice when the Bot names none, such as `alloy`. |
-| `MEDIA_DIR` | `./media-files` | Where the files are kept. Several replicas need the same folder (a shared volume). |
+| `MEDIA_DIR` | `./media-files` | Where the files are kept, readable by this service's account only. Several replicas need the same folder (a shared volume). |
 | `MEDIA_TTL_DAYS` | `7` | How long a link works, 1 to 90 days. |
 | `MEDIA_MAX_VIDEO_SECONDS` | `8` | The longest video, 1 to 60. |
 | `MEDIA_DAILY_VIDEO_SECONDS` | `120` | Seconds of video a day. |
 | `MEDIA_MAX_MAKING` | `2` | Videos being made at once. |
 | `MEDIA_MAX_SPEECH_CHARS` | `4000` | The most characters one call speaks. |
 | `MEDIA_DAILY_SPEECH_CHARS` | `100000` | Characters of speech a day. |
+| `MEDIA_MAX_SPEAKING` | `4` | Pieces of speech being made at once. |
 | `PORT` | `4660` | Where it listens. |
 | `HOST` | `127.0.0.1` | Which address it listens on. Set `0.0.0.0` behind your TLS proxy. |
 
@@ -108,6 +115,11 @@ no referrer. Each file is served as the audio or video type it is, inside a sand
 served only as a download.
 
 **On several replicas.** The files and their records live in `MEDIA_DIR`, so give every replica the
-same folder and a link made by one opens on another. The daily limits read that folder too. The
-check that runs requests one after another works inside one process, though, so two replicas can
-each pass a limit at the same moment.
+same folder and a link made by one opens on another. The limits are read from that folder, under a
+lock kept in it, so replicas take turns. The lock is a directory made atomically. It needs a shared
+filesystem that makes directories atomically, as local disks, NFS and SMB do. A lock left by a
+replica that stopped is taken over after 30 seconds.
+
+**Files written partway.** Each file and record is written under a name of its own, then put in
+place in one step. A finished file whose record wasn't updated before a crash is found with its
+record on the next read. Anything left half-written by a stopped process is swept after an hour.

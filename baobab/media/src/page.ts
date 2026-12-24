@@ -50,7 +50,8 @@ const day = (iso: string) =>
 
 export function renderMedia(m: Media): string {
   const what = m.kind === "video" ? "Video" : "Audio";
-  const file = `/m/${m.id}/file`;
+  // Relative to the page (…/m/<id>), so it works under any path the service is served at.
+  const file = `${m.id}/file`;
   let main: string;
   if (m.status === "making")
     main = `<div class="making" role="status">This video is being made. That usually takes a few minutes, and this page shows it as soon as it's ready.</div>`;
