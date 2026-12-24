@@ -383,15 +383,18 @@ test("the backup finds only OpenBot's own containers and volumes, by labels ever
   }
 });
 
-test("OpenBot lets each person connect an AI from the full list of providers, in both deployments", () => {
+test("OpenBot lets each person connect an AI from the full list of providers, never at a private address, in both deployments", () => {
   // Without OPENBOT_PERSONAL_AI a team OpenBot's AI comes from its configuration, and the only way
   // to give it one is Admin, Vault's OpenAI or Anthropic key: no Gemini, OpenRouter or the rest.
   const coolifyOpenbot = coolify[0]?.services.openbot;
   for (const [where, env] of [
     ["docker-compose.yml", services.openbot?.environment],
     ["coolify/openbot.compose.yml", coolifyOpenbot?.environment],
-  ] as const)
+  ] as const) {
     expect(env?.OPENBOT_PERSONAL_AI, where).toMatch(
       /^\$\{OPENBOT_PERSONAL_AI:-keys\}$/,
     );
+    // Any person may name an OpenAI-compatible address, so none may be one only the server reaches.
+    expect(env?.REFUSE_PRIVATE_ADDRESSES, where).toBe("on");
+  }
 });
