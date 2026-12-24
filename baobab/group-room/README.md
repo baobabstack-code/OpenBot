@@ -91,17 +91,29 @@ finished, in a voice of its own, then the page listens again. **Skip this answer
 
 - **One turn at a time.** It doesn't listen while a Bot is speaking or while it waits for an
   answer, so the microphone never hears a Bot and sends it back as you. That's the usual way voice
-  assistants avoid hearing themselves.
+  assistants avoid hearing themselves. Anything left over from a call you ended (a late "finished"
+  from the browser's voice, a timer) is ignored by the next one.
+- **Your answer, not someone else's.** It reads out only the answers of the Bots it asked: for each,
+  that Bot's first turn after your message. A shared conversation runs each Bot's turns one at a
+  time, in the order messages arrive, so that turn is the answer to you, even if other people and
+  Bots talk in between. It finds your message however far back the room has moved on.
+- **When things are slow.** It looks for answers every 2 seconds for up to 3 minutes, then says no
+  answer came yet (it will be in the room) and listens again. A request that takes longer than 45
+  seconds counts as failed. If sending what you said fails or its answer is lost, it tries once more
+  under the same id, so the room gets one message, not two.
 - **Voices.** Each Bot gets one of the browser's voices for your language, in the room's order; with
-  more Bots than voices, the same voice is used higher or lower. Answers are read without markdown,
-  code or addresses ("a link"), and a long one stops after about 1,200 characters with "The rest is
-  in the room."
+  more Bots than voices, the same voice is used higher or lower. Browsers that load their voices
+  after the page get a moment to do so before the first answer. Answers are read without markdown or
+  code ("code"), and web and email addresses are said as "a link" and "an email address". A long one
+  stops after about 1,200 characters with "The rest is in the room."
 - **Where your voice goes.** Chrome and Edge 139 and later can recognise speech on your device, and
   the page uses that when the browser says it's available. Otherwise your browser sends the audio to
   its maker's speech service (Google for Chrome, Apple for Safari, Microsoft for Edge), and the page
   says so before you speak. Answers are read aloud by the browser itself.
-- **Browsers.** Chrome, Edge and Safari can listen. A browser that can't (Firefox, for now) says so,
-  and you can write in the room instead. Allow the microphone when the browser asks.
+- **Browsers.** Chrome, Edge and Safari offer speech recognition, by their own documentation; this
+  page has been run in Edge, with a stand-in for the microphone. Try it in your browser, with your
+  microphone, before relying on it. A browser that can't listen (Firefox, for now) says so, and you
+  can write in the room instead. Allow the microphone when the browser asks.
 - **Safe by default.** The call page runs one script, served by this page and compiled from
   `src/call-client.ts`, with no inline code: its policy allows scripts and requests from its own
   origin only. Spoken messages carry the same form token and origin check as typed ones. Every other

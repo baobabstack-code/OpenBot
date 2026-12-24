@@ -124,13 +124,15 @@ export function spoken(d: Decision): {
 }
 
 /**
- * The Bots' answers to one message, for the call page: every Bot message after it, finished or not,
- * and whether more may come. A message not listed yet, or with no Bot's turn after it yet, is still
- * waiting; so is a turn not finished.
+ * The answers to one message, for the call page: for each Bot it asked, that Bot's first turn after
+ * it, finished or not. A shared conversation runs each Bot's turns one at a time, queued in the order
+ * messages arrive, so a Bot's first turn after the message is its answer to it, even when other
+ * people's messages, and other Bots' answers to them, come in between. More may come while a Bot
+ * asked has no turn yet, or one not finished, or the message isn't listed yet.
  */
 export function answersTo(
-  sent: string | undefined,
-  messages: Message[],
+  after: { found: boolean; messages: Message[] },
+  asked: string[],
   members: Member[],
 ): {
   answers: {
@@ -143,23 +145,26 @@ export function answersTo(
   }[];
   pending: boolean;
 } {
-  const at = sent ? messages.findIndex((m) => m.id === sent) : -1;
-  if (!sent || at < 0) return { answers: [], pending: Boolean(sent) };
+  if (!after.found) return { answers: [], pending: asked.length > 0 };
   const names = new Map(members.map((m) => [m.id, m.name]));
-  const answers = messages
-    .slice(at + 1)
-    .filter((m) => m.role === "bot")
-    .map((m) => ({
-      id: m.id,
-      botId: m.botId ?? null,
-      name: names.get(m.botId ?? "") ?? "A Bot",
-      text: m.text,
-      final: FINAL.has(m.status),
-      failed: m.status === "failed",
-    }));
+  const answers = asked.flatMap((botId) => {
+    const m = after.messages.find((x) => x.role === "bot" && x.botId === botId);
+    return m
+      ? [
+          {
+            id: m.id,
+            botId,
+            name: names.get(botId) ?? "A Bot",
+            text: m.text,
+            final: FINAL.has(m.status),
+            failed: m.status === "failed",
+          },
+        ]
+      : [];
+  });
   return {
     answers,
-    pending: !answers.length || answers.some((a) => !a.final),
+    pending: answers.length < asked.length || answers.some((a) => !a.final),
   };
 }
 
@@ -479,6 +484,7 @@ export function groupRoomHandler(config: GroupRoomConfig) {
               ok: true,
               id: done.id,
               wait: done.botIds.length > 0,
+              bots: done.botIds,
               decision: spoken(done.decision),
             },
             { headers: SECURITY },
@@ -562,12 +568,26 @@ export function groupRoomHandler(config: GroupRoomConfig) {
     }
 
     if (part === "/answers") {
+      if (!sentId)
+        return Response.json(
+          { error: "Which message?" },
+          { status: 400, headers: SECURITY },
+        );
       try {
-        const [members, messages] = await Promise.all([
-          config.openbot.members(room.id),
-          config.openbot.recent(room.id, SHOWN_MESSAGES),
-        ]);
-        return Response.json(answersTo(sentId, messages, members), {
+        const members = await config.openbot.members(room.id);
+        // Only Bots in the room, each once: the ones the message asked.
+        const inRoom = new Set(
+          members.filter((x) => x.kind === "bot").map((x) => x.id),
+        );
+        const asked = [
+          ...new Set(
+            (url.searchParams.get("bots") ?? "")
+              .split(",")
+              .filter((b) => inRoom.has(b)),
+          ),
+        ];
+        const after = await config.openbot.after(room.id, sentId);
+        return Response.json(answersTo(after, asked, members), {
           headers: SECURITY,
         });
       } catch (e) {

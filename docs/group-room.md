@@ -19,9 +19,9 @@ To choose yourself, name a Bot with @ and its whole name, such as `@Estimator`, 
 To talk instead of typing, choose **Talk to this room**, then **Start talking**, and speak. What you
 say goes to the room as your message, the room decides which Bots answer, and each answer is read
 aloud in that Bot's voice, one at a time. Then it listens again. **Skip this answer** cuts a Bot
-short, and **End call** stops. To ask a particular Bot, say its name. Talking works in Chrome, Edge
-and Safari; the page says whether your voice is recognised on your device or sent to your browser's
-speech service.
+short, and **End call** stops. To ask a particular Bot, say its name. Chrome, Edge and Safari offer
+speech recognition, and the page says whether your voice is recognised on your device or sent to
+your browser's speech service.
 
 What a Bot is for comes from its role description, set on the Bot's page in OpenBot, so a clear one
 helps the room choose well. A message is sent as you, and every person in the conversation sees it,

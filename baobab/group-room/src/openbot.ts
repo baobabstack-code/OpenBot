@@ -205,6 +205,34 @@ export class OpenBot {
   }
 
   /**
+   * What people and Bots wrote after one message, oldest first, read back page by page until that
+   * message is found however far back it is, within MAX_PAGES. `found` is false when it isn't.
+   */
+  async after(
+    conversationId: string,
+    messageId: string,
+  ): Promise<{ found: boolean; messages: Message[] }> {
+    const newestFirst: Message[] = [];
+    let cursor: string | undefined;
+    for (let n = 0; n < MAX_PAGES; n++) {
+      const page = await this.#call(
+        "listConversationMessages",
+        `/conversations/${encodeURIComponent(conversationId)}/messages`,
+        ListConversationMessagesResponse,
+        { query: { limit: "100", cursor } },
+      );
+      for (const m of page.messages) {
+        if (m.id === messageId)
+          return { found: true, messages: newestFirst.reverse() };
+        if (m.role === "person" || m.role === "bot") newestFirst.push(m);
+      }
+      if (!page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+    return { found: false, messages: [] };
+  }
+
+  /**
    * Sends the person's message, naming the Bots that answer. The id is the person's own, so sending
    * the same id again is the same message. With no Bots named, it is for the people only.
    */

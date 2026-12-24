@@ -49,6 +49,8 @@ export type Synth = {
   getVoices(): Voice[];
   speak(u: Utterance): void;
   cancel(): void;
+  /** Browsers load their voices after the page; they say so with voiceschanged. */
+  addEventListener?: (type: "voiceschanged", listener: () => void) => void;
 };
 
 export type CallEnv = {
@@ -63,6 +65,10 @@ export type CallEnv = {
   pollMs?: number;
   /** Before listening again after silence. */
   restartMs?: number;
+  /** The longest one request to the room may take. */
+  requestMs?: number;
+  /** The longest to wait for the browser's voices before speaking anyway. */
+  voicesMs?: number;
 };
 
 /** Looks for answers to one message: about three minutes at the default pace. */
@@ -88,9 +94,20 @@ type Decision = {
 export function forSpeech(text: string): string {
   let t = text
     .replace(/```[\s\S]*?```/g, " (There's code in the room.) ")
+    .replace(/`[^`\n]+`/g, "(code)")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/https?:\/\/\S+/g, "a link")
+    .replace(/<(?:https?:|mailto:)[^>\s]*>/gi, "a link")
+    // An address, without the punctuation that ends the sentence it's in.
+    .replace(/\b(?:https?:\/\/|www\.)\S+?(?=[.,;:!?)]*(?:\s|$))/gi, "a link")
+    .replace(
+      /\b(?:mailto:)?[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/gi,
+      "an email address",
+    )
+    .replace(
+      /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|co|ai|app|dev|uk|zw|za|us|info|biz|me)(?:\/\S*)?\b/gi,
+      "a link",
+    )
     .replace(/[*_`#>|~]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -211,6 +228,7 @@ export function startCall(env: CallEnv) {
       heard.textContent = (final + interim).trim();
     };
     r.onerror = (e) => {
+      if (mine !== call) return;
       if (e.error === "no-speech" || e.error === "aborted") return;
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         end("Allow this page to use the microphone, then start again.");
@@ -224,36 +242,64 @@ export function startCall(env: CallEnv) {
       heard.textContent = "";
       const text = final.trim();
       if (text) void send(text, mine);
-      // Silence: listen again.
-      else setTimeout(listen, restartMs);
+      // Silence: listen again, if this call is still the one going.
+      else
+        setTimeout(() => {
+          if (mine === call) listen();
+        }, restartMs);
     };
     say(local ? "Listening, on this device." : "Listening.");
     r.start();
+  }
+
+  /** One request to the room, given up after `requestMs` like any other failure. */
+  async function request(url: string, init?: RequestInit): Promise<Response> {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), env.requestMs ?? 45_000);
+    try {
+      return await env.fetch(url, { ...init, signal: stop.signal });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function send(text: string, mine: number) {
     waiting = true;
     note("You", text, "you");
     say("Deciding who answers…");
-    const form = new FormData();
-    form.set("csrf", csrf);
-    form.set("id", env.newId());
-    form.set("text", text);
-    let reply: {
+    // One id for this utterance, kept for a retry: if the first try reached the room and only its
+    // answer was lost, the retry is the same message, not a second one.
+    const id = env.newId();
+    type Reply = {
       ok: boolean;
       id?: string;
       wait?: boolean;
+      bots?: string[];
       decision?: Decision;
       notice?: string;
     };
-    try {
-      const res = await env.fetch(`${base}/say`, {
-        method: "POST",
-        body: form,
-      });
-      reply = await res.json();
-    } catch {
-      reply = { ok: false, notice: "Couldn't reach the room. Try again." };
+    let reply: Reply = {
+      ok: false,
+      notice:
+        "Couldn't reach the room, so this may not have been sent. Check the room.",
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const form = new FormData();
+      form.set("csrf", csrf);
+      form.set("id", id);
+      form.set("text", text);
+      try {
+        const res = await request(`${base}/say`, {
+          method: "POST",
+          body: form,
+        });
+        // A refusal is an answer: don't send it again.
+        reply = await res.json();
+        if (res.ok || res.status < 500) break;
+      } catch {
+        // Lost or too slow: try once more under the same id.
+      }
+      if (mine !== call) return;
     }
     if (mine !== call) return;
     if (!reply.ok || !reply.id || !reply.decision) {
@@ -278,20 +324,20 @@ export function startCall(env: CallEnv) {
       return;
     }
     say("Waiting for an answer…");
-    await follow(reply.id, mine);
+    await follow(reply.id, reply.bots ?? d.asked.map((a) => a.id), mine);
   }
 
   /** Looks for the answers to one message, reading each aloud once it's finished. */
-  async function follow(sent: string, mine: number) {
+  async function follow(sent: string, asked: string[], mine: number) {
     const heardFrom = new Set<string>();
-    for (let n = 0; n < MAX_POLLS; n++) {
+    let pending = true;
+    for (let n = 0; n < MAX_POLLS && pending; n++) {
       await new Promise((r) => setTimeout(r, pollMs));
       if (mine !== call) return;
       let answers: Answer[] = [];
-      let pending = true;
       try {
-        const res = await env.fetch(
-          `${base}/answers?sent=${encodeURIComponent(sent)}`,
+        const res = await request(
+          `${base}/answers?${new URLSearchParams({ sent, bots: asked.join(",") })}`,
         );
         if (!res.ok) throw new Error(String(res.status));
         ({ answers, pending } = await res.json());
@@ -311,9 +357,15 @@ export function startCall(env: CallEnv) {
       const working = answers.filter((a) => !a.final).map((a) => a.name);
       if (!speaking && working.length) say(`${working.join(", ")} answering…`);
       speakNext();
-      if (!pending) break;
     }
     if (mine !== call) return;
+    // Gave up waiting: say so, rather than carry on as if nothing was asked.
+    if (pending)
+      note(
+        "No answer yet",
+        "A Bot hasn't finished answering. Its answer will be in the room.",
+        "error",
+      );
     waiting = false;
     if (!speaking) listen();
   }
@@ -333,14 +385,43 @@ export function startCall(env: CallEnv) {
     }
     speaking = true;
     buttons();
+    const mine = call;
+    void voices().then((list) => {
+      if (mine === call) speakOne(next, list, mine);
+    });
+  }
+
+  /**
+   * The browser's voices. Some load them only after the page, and give none until then: wait for
+   * them a moment, once, so each Bot gets its own voice from the first answer.
+   */
+  let voicesWaited = false;
+  async function voices(): Promise<Voice[]> {
+    const synth = env.synth as Synth;
+    const now = synth.getVoices();
+    if (now.length || voicesWaited || !synth.addEventListener) return now;
+    voicesWaited = true;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, env.voicesMs ?? 1500);
+      synth.addEventListener?.("voiceschanged", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    return synth.getVoices();
+  }
+
+  function speakOne(next: Answer, list: Voice[], mine: number) {
+    if (!env.synth || !env.Utterance) return;
     const u = new env.Utterance(forSpeech(next.text));
-    const v = voiceFor(next.botId, bots, env.synth.getVoices(), env.lang);
+    const v = voiceFor(next.botId, bots, list, env.lang);
     u.voice = v.voice;
     u.pitch = v.pitch;
     u.lang = env.lang;
     let over = false;
     const done = () => {
-      if (over) return;
+      // A voice from an ended call finishing late changes nothing in the new one.
+      if (over || mine !== call) return;
       over = true;
       speaking = false;
       speakNext();
@@ -353,7 +434,7 @@ export function startCall(env: CallEnv) {
 
   async function begin() {
     active = true;
-    call++;
+    const mine = ++call;
     queue = [];
     waiting = false;
     speaking = false;
@@ -368,6 +449,7 @@ export function startCall(env: CallEnv) {
     } catch {
       local = false;
     }
+    if (!active || mine !== call) return;
     el("where").textContent = local
       ? "Your voice is recognised on this device."
       : "Your browser sends your voice to its maker's speech service to turn it into words.";
