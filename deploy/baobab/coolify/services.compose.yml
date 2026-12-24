@@ -10,11 +10,18 @@
 # The services reach OpenBot at its public https address, through Coolify's proxy: each Coolify
 # resource has its own network, so that's the one address they share.
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 x-service: &service
   build:
     context: .
     dockerfile: deploy/baobab/services.Dockerfile
   restart: unless-stopped
+  logging: *logging
   mem_limit: 256m
 
 x-openbot: &openbot-env
@@ -25,48 +32,68 @@ x-openbot: &openbot-env
 services:
   knowledge:
     <<: *service
+    labels:
+      baobab.openbot.part: knowledge
     command: ["bun", "baobab/knowledge/src/main.ts"]
     environment:
       <<: *openbot-env
       PORT: "4630"
+      HOST: 0.0.0.0
       KNOWLEDGE_PASSWORD: ${KNOWLEDGE_PASSWORD:?}
       KNOWLEDGE_PUBLIC_URL: https://knowledge.${DOMAIN}
 
   catch-up:
     <<: *service
+    labels:
+      baobab.openbot.part: catch-up
     command: ["bun", "baobab/catch-up/src/main.ts"]
     environment:
       <<: *openbot-env
       PORT: "4640"
+      HOST: 0.0.0.0
       CATCHUP_PASSWORD: ${CATCHUP_PASSWORD:?}
       CATCHUP_PUBLIC_URL: https://catchup.${DOMAIN}
       CATCHUP_MODEL: ${PAGES_MODEL:-openai:gemini-3.8-flash}
       OPENAI_API_KEY: ${PAGES_MODEL_API_KEY:?}
       OPENAI_BASE_URL: ${PAGES_MODEL_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}
+      # With PAGES_MODEL=anthropic:<model>, the same key and an optional Anthropic address.
+      ANTHROPIC_API_KEY: ${PAGES_MODEL_API_KEY:?}
+      ANTHROPIC_BASE_URL: ${PAGES_ANTHROPIC_BASE_URL:-}
 
   plan-first:
     <<: *service
+    labels:
+      baobab.openbot.part: plan-first
     command: ["bun", "baobab/plan-first/src/main.ts"]
     environment:
       <<: *openbot-env
       PORT: "4650"
+      HOST: 0.0.0.0
       PLANFIRST_PASSWORD: ${PLANFIRST_PASSWORD:?}
       PLANFIRST_PUBLIC_URL: https://planfirst.${DOMAIN}
 
   group-room:
     <<: *service
+    labels:
+      baobab.openbot.part: group-room
     command: ["bun", "baobab/group-room/src/main.ts"]
     environment:
       <<: *openbot-env
       PORT: "4651"
+      HOST: 0.0.0.0
       GROUP_ROOM_PASSWORD: ${GROUP_ROOM_PASSWORD:?}
       GROUP_ROOM_PUBLIC_URL: https://room.${DOMAIN}
       GROUP_ROOM_MODEL: ${PAGES_MODEL:-openai:gemini-3.8-flash}
       OPENAI_API_KEY: ${PAGES_MODEL_API_KEY:?}
       OPENAI_BASE_URL: ${PAGES_MODEL_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}
+      # With PAGES_MODEL=anthropic:<model>, the same key and an optional Anthropic address.
+      ANTHROPIC_API_KEY: ${PAGES_MODEL_API_KEY:?}
+      ANTHROPIC_BASE_URL: ${PAGES_ANTHROPIC_BASE_URL:-}
 
   first-plan:
     <<: *service
+    labels:
+      baobab.openbot.part: first-plan
     command: ["bun", "baobab/first-plan/src/main.ts"]
     environment:
       <<: *openbot-env
@@ -76,3 +103,5 @@ services:
 
 volumes:
   first-plan-state:
+    labels:
+      baobab.openbot.volume: first-plan-state

@@ -5,16 +5,26 @@
 # In Coolify: Docker Compose build pack, Base Directory "/", Docker Compose Location
 # "/deploy/baobab/coolify/media.compose.yml". Domain: media https://media.<DOMAIN>:4660.
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   media:
     build:
       context: .
       dockerfile: deploy/baobab/services.Dockerfile
     restart: unless-stopped
+    logging: *logging
     mem_limit: 512m
+    labels:
+      baobab.openbot.part: media
     command: ["bun", "baobab/media/src/main.ts"]
     environment:
       PORT: "4660"
+      HOST: 0.0.0.0
       MEDIA_KEY: ${MEDIA_KEY:?}
       MEDIA_PUBLIC_URL: https://media.${DOMAIN:?}
       MEDIA_DIR: /data/media
@@ -28,3 +38,5 @@ services:
 
 volumes:
   media-data:
+    labels:
+      baobab.openbot.volume: media-data

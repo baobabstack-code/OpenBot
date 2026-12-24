@@ -5,11 +5,18 @@
 # "/deploy/baobab/coolify/evals.compose.yml". Domains: fleet https://fleet.<DOMAIN>:4620,
 # evals-scores https://scores.<DOMAIN>:4610. evals-sync has no domain.
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 x-service: &service
   build:
     context: .
     dockerfile: deploy/baobab/services.Dockerfile
   restart: unless-stopped
+  logging: *logging
   mem_limit: 256m
 
 x-langfuse: &langfuse-env
@@ -20,6 +27,8 @@ x-langfuse: &langfuse-env
 services:
   evals-sync:
     <<: *service
+    labels:
+      baobab.openbot.part: evals-sync
     command: ["bun", "baobab/evals-sync/src/main.ts"]
     environment:
       <<: *langfuse-env
@@ -31,23 +40,31 @@ services:
 
   evals-scores:
     <<: *service
+    labels:
+      baobab.openbot.part: evals-scores
     command: ["bun", "baobab/evals-scores/src/main.ts"]
     environment:
       <<: *langfuse-env
       PORT: "4610"
+      HOST: 0.0.0.0
       EVALS_SCORES_KEY: ${EVALS_SCORES_KEY:?}
       EVALS_SCORES_BOTS: ${EVALS_SCORES_BOTS:?}
 
   fleet:
     <<: *service
+    labels:
+      baobab.openbot.part: fleet
     command: ["bun", "baobab/fleet/src/main.ts"]
     environment:
       <<: *langfuse-env
       PORT: "4620"
-      OPENBOT_URL: https://${DOMAIN}
+      HOST: 0.0.0.0
+      OPENBOT_URL: https://${DOMAIN:?}
       OPENBOT_PUBLIC_URL: https://${DOMAIN}
-      OPENBOT_API_KEY: ${OPENBOT_API_KEY}
+      OPENBOT_API_KEY: ${OPENBOT_API_KEY:?}
       FLEET_PASSWORD: ${FLEET_PASSWORD:?}
 
 volumes:
   evals-sync-state:
+    labels:
+      baobab.openbot.volume: evals-sync-state

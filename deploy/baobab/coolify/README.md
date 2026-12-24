@@ -19,10 +19,20 @@ look for the same idea nearby.
 
 ## Before you start
 
-- A server with Coolify installed: `curl -fsSL https://cdn.coollabs.io/coolify/install.sh | bash`
-  as root, then **straight away** open `http://<server-ip>:8000` and create the admin account.
-  Whoever reaches that page first becomes the server's admin. Then copy
-  `/data/coolify/source/.env` (Coolify's own keys) into your password manager.
+- A server with Coolify installed, with its admin account made **by the installer**, so nobody can
+  claim it first. Coolify opens a sign-up page on port 8000, and whoever reaches it first becomes the
+  server's admin, with full control. Its docs offer a way round that: give the installer the admin
+  account, and the sign-up page stays closed. As root (the leading space keeps the password out of
+  your shell history):
+
+  ```sh
+   export ROOT_USERNAME=admin ROOT_USER_EMAIL=you@example.com ROOT_USER_PASSWORD='<a long password>'
+  curl -fsSL https://cdn.coollabs.io/coolify/install.sh | bash
+  ```
+
+  Then sign in at `http://<server-ip>:8000` with that email and password. If you've already
+  installed without it, create the admin account at that address **now**, before anything else.
+  Then copy `/data/coolify/source/.env` (Coolify's own keys) into your password manager.
 - Your name (a DuckDNS name works; its sub-names reach the server too), and the free accounts from
   `../README.md` step 3: Google OAuth client, CopilotKit Intelligence, a Gemini key, and optionally
   Langfuse.
@@ -107,12 +117,38 @@ get stopped (Coolify shows the container restarting, "OOM"), raise `mem_limit` f
 
 - **Updates:** Coolify redeploys from `main` when you press Deploy (or automatically, if you turn
   that on for the resource).
-- **Backups:** clone the repository once on the server (`git clone
-  https://github.com/baobabstack-code/OpenBot.git /opt/openbot`) and run `../backup.sh` daily from
-  cron, as its first lines show. It finds OpenBot's containers and volumes by their labels, so it
-  works under Coolify. Copy the backups off the server. A Contabo snapshot before each big update is
-  a second safety net.
-- **Restore:** stop the four resources in Coolify, start only the OpenBot resource's database, and
-  restore as `../README.md` shows, finding the containers and volumes by label:
-  `docker ps --filter label=com.docker.compose.service=postgres` and
-  `docker volume ls --filter label=com.docker.compose.volume=openbot-workspace`.
+- **Backups:** clone the repository once on the server and run its `backup.sh` daily from cron:
+
+  ```sh
+  git clone https://github.com/baobabstack-code/OpenBot.git /opt/openbot
+  crontab -e    # then add this line:
+  0 3 * * * cd /opt/openbot/deploy/baobab && mkdir -p backups && ./backup.sh >> backups/backup.log 2>&1
+  ```
+
+  It finds OpenBot's containers and volumes by the `baobab.openbot.*` labels these files give them,
+  so it works under Coolify and never touches another app. While it saves, it pauses first-plan,
+  evals-sync and media, and if a deploy starts one again before it's done, it keeps nothing and says
+  so. Copy `backups/` off the server. A Contabo snapshot before each big update is a second safety
+  net.
+- **Restore** a set, under Coolify:
+  1. In Coolify, **stop** the Baobab services, Evals and Media resources, and in the OpenBot
+     resource stop the **openbot** service, leaving only its **postgres** running.
+  2. On the server, from `/opt/openbot/deploy/baobab`:
+
+     ```sh
+     set=backups/<the set's folder>
+     pg=$(docker ps -q --filter label=baobab.openbot.part=postgres)
+     docker exec -i "$pg" pg_restore -U openbot -d openbot --clean --if-exists < "$set/openbot.dump"
+     for v in openbot-workspace first-plan-state evals-sync-state media-data; do
+       [ -f "$set/$v.tar.gz" ] || continue
+       name=$(docker volume ls -q --filter label=baobab.openbot.volume=$v)
+       [ -n "$name" ] || { echo "no volume for $v yet: deploy its resource once, then stop it"; continue; }
+       docker run --rm -v "$name":/data -v "$PWD/$set":/in:ro alpine \
+         sh -c 'rm -rf /data/* /data/..?* /data/.[!.]* 2>/dev/null; tar -xzf "/in/'"$v"'.tar.gz" -C /data'
+     done
+     ```
+
+  3. In Coolify, start OpenBot, then the other resources.
+
+  On a new server: install Coolify, deploy each resource once (that makes its volumes), stop them,
+  then restore as above.

@@ -242,14 +242,28 @@ test("under Coolify, every Baobab service runs in exactly one resource, with eve
         .map(([, svc]) => ({ file, svc })),
     );
     expect(found, `baobab/${name} in the Coolify files`).toHaveLength(1);
-    const env = Object.keys(found[0]?.svc.environment ?? {});
+    const envMap = found[0]?.svc.environment ?? {};
+    const env = Object.keys(envMap);
     for (const anyOf of requirements(
       read(join(root, "baobab", name, "src/main.ts")),
-    ))
+    )) {
+      const given = anyOf.filter((setting) => env.includes(setting));
       expect(
-        anyOf.some((setting) => env.includes(setting)),
+        given.length,
         `${name} needs one of ${anyOf.join(", ")}`,
-      ).toBe(true);
+      ).toBeGreaterThan(0);
+      // Given as a value Coolify can't deploy without: never empty, and every ${…} in it required
+      // (:?) or with a default, so a service can't start with an empty secret.
+      for (const setting of given) {
+        const value = String(envMap[setting] ?? "");
+        expect(value, `${name} ${setting} is empty`).not.toBe("");
+        for (const ref of value.matchAll(/\$\{([A-Z0-9_]+)([^}]*)\}/g))
+          expect(
+            /^:\?|^:-.+/.test(ref[2] as string),
+            `${name} ${setting} lets ${ref[1]} be empty`,
+          ).toBe(true);
+      }
+    }
     // Each resource has its own network, so the services reach OpenBot at its public address.
     const url = found[0]?.svc.environment?.OPENBOT_URL;
     if (url) expect(url).toStartWith("https://");
@@ -268,6 +282,21 @@ test("under Coolify, nothing publishes a port, every container has a memory limi
         svc.mem_limit,
         `${file} ${name} has no memory limit`,
       ).toBeDefined();
+      const extra = svc as {
+        logging?: { options?: Record<string, string> };
+        labels?: Record<string, string>;
+      };
+      expect(
+        extra.logging?.options?.["max-size"],
+        `${file} ${name} keeps its logs without limit`,
+      ).toBeDefined();
+      expect(
+        extra.labels?.["baobab.openbot.part"],
+        `${file} ${name} has no baobab.openbot.part label`,
+      ).toBe(name);
+      // Coolify's proxy reaches a service over its network, not its loopback.
+      if (svc.environment?.PORT)
+        expect(svc.environment.HOST, `${file} ${name} HOST`).toBe("0.0.0.0");
       if (svc.build) {
         expect(svc.build.context).toBe(".");
         expect(read(join(root, svc.build.dockerfile)).length).toBeGreaterThan(
@@ -302,15 +331,54 @@ test("the Coolify runbook gives each service the domain and port its file serves
       );
 });
 
-test("the backup finds what it saves by label, so it works under Coolify too, and saves every data volume", () => {
+test("the backup finds only OpenBot's own containers and volumes, by labels every deployment gives them, and saves each", () => {
   const backup = read(join(dir, "backup.sh"));
-  expect(backup).toContain("label=com.docker.compose.service=openbot");
+  expect(backup).toContain("label=baobab.openbot.part=$1");
+  expect(backup).toContain("label=baobab.openbot.volume=$volume");
+  expect(backup).not.toContain("com.docker.compose");
   expect(backup).not.toContain("baobab_");
-  for (const { services: s } of coolify)
-    for (const svc of Object.values(s))
-      for (const v of svc.volumes ?? []) {
-        const volume = v.split(":")[0] as string;
-        if (volume !== "postgres-data")
-          expect(backup, `backup.sh doesn't save ${volume}`).toContain(volume);
-      }
+  type Labelled = { labels?: Record<string, string> };
+  const plain = parse(read(join(dir, "docker-compose.yml")), {
+    merge: true,
+  }) as {
+    services: Record<string, Labelled>;
+    volumes: Record<string, Labelled | null>;
+  };
+  // Each part it reads or pauses is labelled in both deployments.
+  for (const p of ["postgres", "first-plan", "evals-sync", "media"]) {
+    expect(
+      plain.services[p]?.labels?.["baobab.openbot.part"],
+      `plain ${p}`,
+    ).toBe(p);
+    expect(
+      coolify.some(
+        ({ services: s }) =>
+          (s[p] as Labelled | undefined)?.labels?.["baobab.openbot.part"] === p,
+      ),
+      `coolify ${p}`,
+    ).toBe(true);
+  }
+  // And so is each volume, which it saves (the database is dumped instead).
+  for (const volume of [
+    "postgres-data",
+    "openbot-workspace",
+    "first-plan-state",
+    "evals-sync-state",
+    "media-data",
+  ]) {
+    expect(
+      plain.volumes[volume]?.labels?.["baobab.openbot.volume"],
+      `plain ${volume}`,
+    ).toBe(volume);
+    expect(
+      coolify.some(({ text }) =>
+        text.includes(
+          `${volume}:\n    labels:\n      baobab.openbot.volume: ${volume}`,
+        ),
+      ),
+      `coolify ${volume} isn't labelled`,
+    ).toBe(true);
+    if (volume !== "postgres-data")
+      expect(backup, `backup.sh doesn't save ${volume}`).toContain(volume);
+  }
 });
