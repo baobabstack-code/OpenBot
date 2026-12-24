@@ -1,0 +1,222 @@
+# Baobab Stack's OpenBot on one server: OpenBot, its database, the Baobab services and Caddy for
+# HTTPS. The runbook is README.md beside this file.
+#
+#   phase 1, OpenBot alone:            docker compose up -d
+#   phase 2, with the services:        docker compose --profile baobab --profile evals --profile media up -d
+#
+# Settings come from .env beside this file (copy .env.example). Each container is given only the
+# settings it needs, not the whole file.
+
+name: baobab
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# What every Baobab service shares: one image, restarted if it stops, OpenBot over the private
+# network. Plain http to OpenBot is allowed there and only there (the *_ALLOW_HTTP settings), since
+# this network never leaves the server.
+x-service: &service
+  image: baobab-services:local
+  restart: unless-stopped
+  logging: *logging
+  depends_on:
+    - openbot
+  volumes:
+    - baobab-state:/data
+
+x-openbot: &openbot-env
+  OPENBOT_URL: http://openbot:3001
+  OPENBOT_PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
+  OPENBOT_API_KEY: ${OPENBOT_API_KEY:-}
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg17-trixie@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: openbot
+      POSTGRES_USER: openbot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "openbot", "-d", "openbot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  openbot:
+    build:
+      context: ../..
+      dockerfile: deploy/baobab/openbot.Dockerfile
+      args:
+        OPENBOT_BACKEND_TAG: ${OPENBOT_BACKEND_TAG:-}
+    image: baobab-openbot:local
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://openbot:${POSTGRES_PASSWORD}@postgres:5432/openbot
+      BETTER_AUTH_URL: https://${DOMAIN}
+      OPENBOT_PUBLIC_URL: https://${DOMAIN}
+      TRUSTED_ORIGINS: https://${DOMAIN}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?set KEY_ENCRYPTION_KEY in .env}
+      INITIAL_ADMIN_EMAILS: ${INITIAL_ADMIN_EMAILS:?set INITIAL_ADMIN_EMAILS in .env}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:?set GOOGLE_OAUTH_CLIENT_ID in .env}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:?set GOOGLE_OAUTH_CLIENT_SECRET in .env}
+      INTELLIGENCE_API_URL: ${INTELLIGENCE_API_URL:?set INTELLIGENCE_API_URL in .env}
+      INTELLIGENCE_GATEWAY_WS_URL: ${INTELLIGENCE_GATEWAY_WS_URL:?set INTELLIGENCE_GATEWAY_WS_URL in .env}
+      CPK_INTELLIGENCE_API_KEY: ${CPK_INTELLIGENCE_API_KEY:?set CPK_INTELLIGENCE_API_KEY in .env}
+      # The model is connected in the app (Settings, AI providers), so no key is needed here. One set
+      # here is used instead.
+      OPENAI_API_KEY: ${OPENBOT_OPENAI_API_KEY:-}
+    volumes:
+      - openbot-workspace:/workspace
+
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      - openbot
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  # ---- Baobab services that need only OpenBot and a key (profile: baobab) ------------------------
+
+  knowledge:
+    <<: *service
+    profiles: ["baobab"]
+    command: ["bun", "baobab/knowledge/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      PORT: "4630"
+      KNOWLEDGE_ALLOW_HTTP: "1"
+      KNOWLEDGE_PASSWORD: ${KNOWLEDGE_PASSWORD:-}
+      KNOWLEDGE_PUBLIC_URL: https://knowledge.${DOMAIN}
+
+  catch-up:
+    <<: *service
+    profiles: ["baobab"]
+    command: ["bun", "baobab/catch-up/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      PORT: "4640"
+      CATCHUP_ALLOW_HTTP: "1"
+      CATCHUP_PASSWORD: ${CATCHUP_PASSWORD:-}
+      CATCHUP_PUBLIC_URL: https://catchup.${DOMAIN}
+      CATCHUP_MODEL: ${PAGES_MODEL:-}
+      OPENAI_API_KEY: ${PAGES_MODEL_API_KEY:-}
+      OPENAI_BASE_URL: ${PAGES_MODEL_BASE_URL:-}
+
+  plan-first:
+    <<: *service
+    profiles: ["baobab"]
+    command: ["bun", "baobab/plan-first/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      PORT: "4650"
+      PLANFIRST_ALLOW_HTTP: "1"
+      PLANFIRST_PASSWORD: ${PLANFIRST_PASSWORD:-}
+      PLANFIRST_PUBLIC_URL: https://planfirst.${DOMAIN}
+
+  group-room:
+    <<: *service
+    profiles: ["baobab"]
+    command: ["bun", "baobab/group-room/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      PORT: "4651"
+      GROUP_ROOM_ALLOW_HTTP: "1"
+      GROUP_ROOM_PASSWORD: ${GROUP_ROOM_PASSWORD:-}
+      GROUP_ROOM_PUBLIC_URL: https://room.${DOMAIN}
+      GROUP_ROOM_MODEL: ${PAGES_MODEL:-}
+      OPENAI_API_KEY: ${PAGES_MODEL_API_KEY:-}
+      OPENAI_BASE_URL: ${PAGES_MODEL_BASE_URL:-}
+
+  first-plan:
+    <<: *service
+    profiles: ["baobab"]
+    command: ["bun", "baobab/first-plan/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      FIRST_PLAN_ALLOW_HTTP: "1"
+      FIRST_PLAN_STATE_FILE: /data/first-plan-state.json
+
+  # ---- Services that need Langfuse (profile: evals) ----------------------------------------------
+
+  evals-sync:
+    <<: *service
+    profiles: ["evals"]
+    command: ["bun", "baobab/evals-sync/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      EVALS_STATE_FILE: /data/evals-sync-state.json
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+
+  evals-scores:
+    <<: *service
+    profiles: ["evals"]
+    command: ["bun", "baobab/evals-scores/src/main.ts"]
+    environment:
+      PORT: "4610"
+      EVALS_SCORES_KEY: ${EVALS_SCORES_KEY:-}
+      EVALS_SCORES_BOTS: ${EVALS_SCORES_BOTS:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+
+  fleet:
+    <<: *service
+    profiles: ["evals"]
+    command: ["bun", "baobab/fleet/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      PORT: "4620"
+      FLEET_PASSWORD: ${FLEET_PASSWORD:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+
+  # ---- Video and speech for Bots (profile: media) ------------------------------------------------
+
+  media:
+    <<: *service
+    profiles: ["media"]
+    command: ["bun", "baobab/media/src/main.ts"]
+    environment:
+      PORT: "4660"
+      MEDIA_KEY: ${MEDIA_KEY:-}
+      MEDIA_PUBLIC_URL: https://media.${DOMAIN}
+      MEDIA_DIR: /data/media
+      MEDIA_VIDEO_MODEL: ${MEDIA_VIDEO_MODEL:-}
+      MEDIA_SPEECH_MODEL: ${MEDIA_SPEECH_MODEL:-}
+      MEDIA_SPEECH_VOICE: ${MEDIA_SPEECH_VOICE:-}
+      GOOGLE_GENERATIVE_AI_API_KEY: ${MEDIA_GOOGLE_API_KEY:-}
+      OPENAI_API_KEY: ${MEDIA_OPENAI_API_KEY:-}
+
+volumes:
+  postgres-data:
+  openbot-workspace:
+  baobab-state:
+  caddy-data:
+  caddy-config:

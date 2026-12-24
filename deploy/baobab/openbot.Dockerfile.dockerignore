@@ -1,0 +1,22 @@
+# Only what the app's build and the server image need, so the build context stays small and no
+# secret file in the checkout (a .env, a key) is ever sent to the builder.
+*
+!*.json
+!bun.lock
+!bunfig.toml
+!tsconfig.base.json
+!biome.json
+!app
+!shared
+!tokens
+!api
+!scripts
+!examples/small-business
+!extension/package.json
+!management-agent/package.json
+!baobab/*/package.json
+**/node_modules
+**/dist
+app/tests
+**/.env
+**/.env.*

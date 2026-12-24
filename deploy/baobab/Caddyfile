@@ -1,0 +1,39 @@
+# HTTPS for every address, with certificates Caddy gets and renews itself (Let's Encrypt). Each
+# address is DOMAIN or a name under it; a DuckDNS name works, since its sub-names point to the same
+# server. Requests reach the containers over the compose network.
+
+{
+	email {$ACME_EMAIL}
+}
+
+# OpenBot: the app and its API on one address.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy openbot:3001
+}
+
+# Baobab pages, each behind its own password.
+fleet.{$DOMAIN} {
+	reverse_proxy fleet:4620
+}
+knowledge.{$DOMAIN} {
+	reverse_proxy knowledge:4630
+}
+catchup.{$DOMAIN} {
+	reverse_proxy catch-up:4640
+}
+planfirst.{$DOMAIN} {
+	reverse_proxy plan-first:4650
+}
+room.{$DOMAIN} {
+	reverse_proxy group-room:4651
+}
+
+# The MCP servers OpenBot adds with "Add custom MCP", each behind its key. media also serves the
+# links Bots share.
+media.{$DOMAIN} {
+	reverse_proxy media:4660
+}
+scores.{$DOMAIN} {
+	reverse_proxy evals-scores:4610
+}
