@@ -75,7 +75,7 @@ override for that.
    image). Follow it in the deployment log.
 5. Open `https://<DOMAIN>`, sign in with Google as one of `INITIAL_ADMIN_EMAILS`, and do the
    Phase 1 checks in `../README.md` step 4: paste your Gemini key in **Settings → AI providers →
-   Google Gemini**, check **Settings → Setup**, and the nine templates on **Bots → Templates**.
+   Your AI → Google Gemini** (or any other provider on that list), check **Settings → Setup**, and the nine templates on **Bots → Templates**.
 
 The Google OAuth client's redirect URI is `https://<DOMAIN>/api/auth/callback/google`.
 
