@@ -71,7 +71,7 @@ Choose a Bot when the newest message asks for, or clearly needs, something its r
 
 Choose none when the message is for a person (it names a person, answers a person, or continues a conversation between people), is small talk or a thank-you, or needs nothing any Bot's role covers. When unsure whether a Bot is wanted, choose none: a Bot that answers a message meant for people interrupts them.
 
-A follow-up to a Bot's last answer (a correction, a yes, a question about it) goes to that Bot.
+A follow-up to a Bot's last answer (a correction, a yes, a question about it) goes to that Bot. A message that addresses a Bot by its name ("Estimator, can you…") goes to that Bot.
 
 Choose only Bots from the list, by their exact id. Give each a reason a person reads in one short line.
 

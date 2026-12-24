@@ -81,8 +81,30 @@ second press of the same form there is sent again with the same id, which OpenBo
 message or, if the words or Bots differ, refuses, and the page offers it as a new one. The message
 itself, and who answers it, are OpenBot's and the same everywhere.
 
-## Next: speaking
+## Talk to a room
 
-A spoken mode is planned on the same chooser: the browser's speech-to-text writes what you say into
-the room, and each Bot's answer is read aloud in a voice of its own. OpenBot's own voice calls take
-a conversation with one Bot only.
+**Talk to this room**, on a room you can write in, opens a call page. Press **Start talking** and
+speak: the browser turns what you say into words, and they go to the room exactly as a typed
+message does, as you, with the same choice of Bots. Each Bot's answer is read aloud when it's
+finished, in a voice of its own, then the page listens again. **Skip this answer** cuts a Bot short;
+**End call** stops listening. Everything said is also written on the page and is in the room.
+
+- **One turn at a time.** It doesn't listen while a Bot is speaking or while it waits for an
+  answer, so the microphone never hears a Bot and sends it back as you. That's the usual way voice
+  assistants avoid hearing themselves.
+- **Voices.** Each Bot gets one of the browser's voices for your language, in the room's order; with
+  more Bots than voices, the same voice is used higher or lower. Answers are read without markdown,
+  code or addresses ("a link"), and a long one stops after about 1,200 characters with "The rest is
+  in the room."
+- **Where your voice goes.** Chrome and Edge 139 and later can recognise speech on your device, and
+  the page uses that when the browser says it's available. Otherwise your browser sends the audio to
+  its maker's speech service (Google for Chrome, Apple for Safari, Microsoft for Edge), and the page
+  says so before you speak. Answers are read aloud by the browser itself.
+- **Browsers.** Chrome, Edge and Safari can listen. A browser that can't (Firefox, for now) says so,
+  and you can write in the room instead. Allow the microphone when the browser asks.
+- **Safe by default.** The call page runs one script, served by this page and compiled from
+  `src/call-client.ts`, with no inline code: its policy allows scripts and requests from its own
+  origin only. Spoken messages carry the same form token and origin check as typed ones. Every other
+  page still runs no script.
+
+OpenBot's own voice calls take a conversation with one Bot only; this is how several Bots share one.
