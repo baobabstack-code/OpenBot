@@ -1,0 +1,18 @@
+# Only what the services need. No .env or other secret in the checkout reaches the builder.
+*
+!package.json
+!bun.lock
+!bunfig.toml
+!tsconfig.base.json
+!app/package.json
+!app/src/lib/api/generated
+!shared/package.json
+!extension/package.json
+!management-agent/package.json
+!tokens/package.json
+!baobab
+!examples/small-business
+**/node_modules
+**/tests
+**/.env
+**/.env.*

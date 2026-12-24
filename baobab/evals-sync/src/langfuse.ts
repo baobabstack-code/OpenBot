@@ -18,8 +18,8 @@ import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import {
   BasicTracerProvider,
   type IdGenerator,
-  type ReadableSpan,
   RandomIdGenerator,
+  type ReadableSpan,
   type SpanExporter,
 } from "@opentelemetry/sdk-trace-base";
 import type { Run } from "./runs";
