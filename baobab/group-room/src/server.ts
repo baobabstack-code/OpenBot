@@ -5,6 +5,8 @@
  * the page comes back with what the person wrote still in the box.
  */
 import { createHmac, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { LanguageModel } from "ai";
 import {
   askForPassword,
@@ -22,6 +24,7 @@ import {
 } from "./choose";
 import {
   canWrite,
+  FINAL,
   type Member,
   type Message,
   type OpenBot,
@@ -29,6 +32,8 @@ import {
   type Room,
 } from "./openbot";
 import {
+  CALL_SCRIPT,
+  renderCall,
   renderMessages,
   renderProblem,
   renderRoom,
@@ -66,6 +71,17 @@ const FRAME_CSP = SECURITY["content-security-policy"].replace(
   "frame-ancestors 'none'",
   "frame-ancestors 'self'",
 );
+/** The call page runs its one script, from this origin, which talks only to this origin. */
+const CALL_CSP = SECURITY["content-security-policy"].replace(
+  "default-src 'none';",
+  "default-src 'none'; script-src 'self'; connect-src 'self';",
+);
+
+/** The call page's script, compiled from TypeScript once, when the page starts. */
+const callScript = new Bun.Transpiler({
+  loader: "ts",
+  target: "browser",
+}).transformSync(readFileSync(join(import.meta.dir, "call-client.ts"), "utf8"));
 
 const html = (body: string, status = 200, csp?: string) =>
   new Response(body, {
@@ -88,6 +104,69 @@ export const formTokenFor = (password: string) =>
 
 type Bots = Map<string, { name: string; role: string }>;
 type Sent = { decision: Decision; botIds: string[] };
+
+/** A decision as the call page shows and says it: who was asked and why, or why nobody was. */
+export function spoken(d: Decision): {
+  asked: { id: string; name: string; why?: string }[];
+  because?: string;
+  yours: boolean;
+} {
+  if (d.kind === "none") return { asked: [], because: d.because, yours: false };
+  if (d.kind === "yours")
+    return {
+      asked: d.asked.map((b) => ({ id: b.id, name: b.name })),
+      yours: true,
+    };
+  return {
+    asked: d.asked.map((a) => ({ id: a.bot.id, name: a.bot.name, why: a.why })),
+    yours: false,
+  };
+}
+
+/**
+ * The answers to one message, for the call page: for each Bot it asked, that Bot's first turn after
+ * it, finished or not. A shared conversation runs each Bot's turns one at a time, queued in the order
+ * messages arrive, so a Bot's first turn after the message is its answer to it, even when other
+ * people's messages, and other Bots' answers to them, come in between. More may come while a Bot
+ * asked has no turn yet, or one not finished, or the message isn't listed yet.
+ */
+export function answersTo(
+  after: { found: boolean; messages: Message[] },
+  asked: string[],
+  members: Member[],
+): {
+  answers: {
+    id: string;
+    botId: string | null;
+    name: string;
+    text: string;
+    final: boolean;
+    failed: boolean;
+  }[];
+  pending: boolean;
+} {
+  if (!after.found) return { answers: [], pending: asked.length > 0 };
+  const names = new Map(members.map((m) => [m.id, m.name]));
+  const answers = asked.flatMap((botId) => {
+    const m = after.messages.find((x) => x.role === "bot" && x.botId === botId);
+    return m
+      ? [
+          {
+            id: m.id,
+            botId,
+            name: names.get(botId) ?? "A Bot",
+            text: m.text,
+            final: FINAL.has(m.status),
+            failed: m.status === "failed",
+          },
+        ]
+      : [];
+  });
+  return {
+    answers,
+    pending: answers.length < asked.length || answers.some((a) => !a.final),
+  };
+}
 
 const NOT_A_ROOM =
   "This isn't one of your shared conversations. It may have been deleted, or you may have left it.";
@@ -196,10 +275,154 @@ export function groupRoomHandler(config: GroupRoomConfig) {
     };
   }
 
+  type Delivered =
+    | {
+        kind: "sent";
+        room: Room;
+        id: string;
+        decision: Decision;
+        botIds: string[];
+      }
+    /** Nothing was sent and there is no room page to come back to. */
+    | { kind: "problem"; status: number; notice: string }
+    /** Nothing was sent; the room page comes back with the draft, under `nextId`. */
+    | {
+        kind: "again";
+        room: Room;
+        status: number;
+        notice: string;
+        nextId: string;
+      };
+
+  /**
+   * Sends one message to a room: to the Bots the person ticked or named with @, or else to the ones
+   * the chooser picks. Typed and spoken messages both go this way.
+   */
+  async function deliver(
+    roomId: string,
+    { id, text, ticked }: { id: string; text: string; ticked: string[] },
+  ): Promise<Delivered> {
+    let room: Room | undefined;
+    try {
+      room = await config.openbot.room(roomId);
+    } catch (e) {
+      console.error(`group-room: reading the room failed: ${describe(e)}`);
+      return {
+        kind: "problem",
+        status: 502,
+        notice:
+          "Couldn't read this conversation from OpenBot, so nothing was sent. Go back and try again.",
+      };
+    }
+    if (!room) return { kind: "problem", status: 404, notice: NOT_A_ROOM };
+    if (!canWrite(room))
+      return {
+        kind: "problem",
+        status: 403,
+        notice: "You can read this conversation but not write in it.",
+      };
+
+    // The same form pressed again: the message already went, as it was first sent.
+    const before = sent.get(id);
+    if (before) return { kind: "sent", room, id, ...before };
+
+    const again = (notice: string, status: number, nextId = id): Delivered => ({
+      kind: "again",
+      room: room as Room,
+      status,
+      notice,
+      nextId,
+    });
+    if (!text) return again("Write something first.", 400);
+    if (text.length > MAX_TEXT)
+      return again(
+        `That's more than ${MAX_TEXT} characters. Make it shorter.`,
+        400,
+      );
+
+    let decision: Decision;
+    try {
+      const members = await config.openbot.members(room.id);
+      const inRoom = members.filter((x) => x.kind === "bot");
+      const yours = [
+        ...new Set([
+          ...ticked.filter((b) => inRoom.some((x) => x.id === b)),
+          ...namedBots(
+            text,
+            inRoom.map((x) => ({ id: x.id, name: x.name ?? x.id, role: "" })),
+          ).map((b) => b.id),
+        ]),
+      ];
+      if (yours.length) {
+        decision = {
+          kind: "yours",
+          asked: inRoom
+            .filter((x) => yours.includes(x.id))
+            .map((x) => ({ id: x.id, name: x.name ?? x.id, role: "" })),
+        };
+      } else if (!inRoom.length) {
+        decision = {
+          kind: "none",
+          because: "No Bots are in this conversation.",
+        };
+      } else {
+        // The chooser decides from each Bot's role, so without the roles it doesn't guess.
+        const bots = roomBots(members, await config.openbot.bots());
+        const { earlier, newest } = await context(room, members, text);
+        decision = await choose(
+          config.model,
+          { name: room.name, bots, transcript: transcript(earlier) },
+          newest,
+        );
+      }
+    } catch (e) {
+      console.error(`group-room: deciding who answers failed: ${describe(e)}`);
+      return again(
+        "Couldn't decide which Bots should answer, so nothing was sent. Tick the Bots to ask, or try again.",
+        502,
+      );
+    }
+
+    const botIds =
+      decision.kind === "none"
+        ? []
+        : decision.kind === "asked"
+          ? decision.asked.map((a) => a.bot.id)
+          : decision.asked.map((b) => b.id);
+    if (botIds.length > MAX_NAMED)
+      return again(`Ask at most ${MAX_NAMED} Bots at once.`, 400);
+    try {
+      await config.openbot.send(room.id, { id, text, botIds });
+    } catch (e) {
+      console.error(`group-room: sending failed: ${describe(e)}`);
+      if (e instanceof OpenBotError && e.status === 409)
+        // Sent before with other words or Bots: this one goes as a new message, if sent again.
+        return again(
+          "A message from this form was already sent, with different words or Bots. Send again to post this as a new message.",
+          409,
+          randomUUID(),
+        );
+      return again(
+        "OpenBot didn't take the message, so nothing was sent. Try again.",
+        502,
+      );
+    }
+    remember(id, { decision, botIds });
+    return { kind: "sent", room, id, decision, botIds };
+  }
+
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     if (url.pathname === "/healthz") return new Response("ok");
     if (!passwordOk(req, config.password)) return askForPassword("Group rooms");
+
+    if (url.pathname === CALL_SCRIPT && req.method === "GET")
+      return new Response(callScript, {
+        headers: {
+          "content-type": "text/javascript; charset=utf-8",
+          ...SECURITY,
+        },
+      });
 
     if (url.pathname === "/" && req.method === "GET") {
       try {
@@ -229,133 +452,61 @@ export function groupRoomHandler(config: GroupRoomConfig) {
       }
     }
 
-    const m = url.pathname.match(/^\/r\/([^/]+)(\/messages|\/send)?$/);
+    const m = url.pathname.match(
+      /^\/r\/([^/]+)(\/messages|\/send|\/say|\/call|\/answers)?$/,
+    );
     if (!m) return new Response("Not found", { status: 404 });
     const roomId = decodeURIComponent(m[1] as string);
     const part = m[2];
 
-    if (part === "/send" && req.method === "POST") {
+    if ((part === "/send" || part === "/say") && req.method === "POST") {
       const form = await req.formData();
       if (!sameSite(req, form, csrf, config.publicUrl))
-        return new Response("Refused: reload the page and try again.", {
-          status: 403,
-        });
+        return part === "/say"
+          ? Response.json(
+              { ok: false, notice: "Refused: reload the page and try again." },
+              { status: 403, headers: SECURITY },
+            )
+          : new Response("Refused: reload the page and try again.", {
+              status: 403,
+            });
       const text = String(form.get("text") ?? "").trim();
       const given = String(form.get("id") ?? "");
       const id = MESSAGE_ID.test(given) ? given : randomUUID();
       const ticked = form.getAll("bot").map(String);
-      const draft = { text, bots: ticked };
+      const done = await deliver(roomId, { id, text, ticked });
 
-      let room: Room | undefined;
-      try {
-        room = await config.openbot.room(roomId);
-      } catch (e) {
-        console.error(`group-room: reading the room failed: ${describe(e)}`);
-        return html(
-          renderProblem(
-            "Couldn't read this conversation from OpenBot, so nothing was sent. Go back and try again.",
-            { draft: text },
-          ),
-          502,
-        );
-      }
-      if (!room) return html(renderProblem(NOT_A_ROOM, { draft: text }), 404);
-      if (!canWrite(room))
-        return html(
-          renderProblem("You can read this conversation but not write in it.", {
-            draft: text,
-          }),
-          403,
-        );
-
-      // The same form pressed again: the message already went, as it was first sent.
-      const before = sent.get(id);
-      if (before) return landing(room, id, before.botIds);
-
-      const again = (notice: string, status: number, nextId = id) =>
-        roomPage(room, { notice, draft, nextId }, status);
-      if (!text) return again("Write something first.", 400);
-      if (text.length > MAX_TEXT)
-        return again(
-          `That's more than ${MAX_TEXT} characters. Make it shorter.`,
-          400,
-        );
-
-      let decision: Decision;
-      try {
-        const members = await config.openbot.members(room.id);
-        const inRoom = members.filter((x) => x.kind === "bot");
-        const yours = [
-          ...new Set([
-            ...ticked.filter((b) => inRoom.some((x) => x.id === b)),
-            ...namedBots(
-              text,
-              inRoom.map((x) => ({ id: x.id, name: x.name ?? x.id, role: "" })),
-            ).map((b) => b.id),
-          ]),
-        ];
-        if (yours.length) {
-          decision = {
-            kind: "yours",
-            asked: inRoom
-              .filter((x) => yours.includes(x.id))
-              .map((x) => ({ id: x.id, name: x.name ?? x.id, role: "" })),
-          };
-        } else if (!inRoom.length) {
-          decision = {
-            kind: "none",
-            because: "No Bots are in this conversation.",
-          };
-        } else {
-          // The chooser decides from each Bot's role, so without the roles it doesn't guess.
-          const bots = roomBots(members, await config.openbot.bots());
-          const { earlier, newest } = await context(room, members, text);
-          decision = await choose(
-            config.model,
+      // Spoken: the page's script reads the answer as JSON.
+      if (part === "/say") {
+        if (done.kind === "sent")
+          return Response.json(
             {
-              name: room.name,
-              bots,
-              transcript: transcript(earlier),
+              ok: true,
+              id: done.id,
+              wait: done.botIds.length > 0,
+              bots: done.botIds,
+              decision: spoken(done.decision),
             },
-            newest,
+            { headers: SECURITY },
           );
-        }
-      } catch (e) {
-        console.error(
-          `group-room: deciding who answers failed: ${describe(e)}`,
-        );
-        return again(
-          "Couldn't decide which Bots should answer, so nothing was sent. Tick the Bots to ask, or try again.",
-          502,
+        return Response.json(
+          { ok: false, notice: done.notice },
+          { status: done.status, headers: SECURITY },
         );
       }
 
-      const botIds =
-        decision.kind === "none"
-          ? []
-          : decision.kind === "asked"
-            ? decision.asked.map((a) => a.bot.id)
-            : decision.asked.map((b) => b.id);
-      if (botIds.length > MAX_NAMED)
-        return again(`Ask at most ${MAX_NAMED} Bots at once.`, 400);
-      try {
-        await config.openbot.send(room.id, { id, text, botIds });
-      } catch (e) {
-        console.error(`group-room: sending failed: ${describe(e)}`);
-        if (e instanceof OpenBotError && e.status === 409)
-          // Sent before with other words or Bots: this one goes as a new message, if sent again.
-          return again(
-            "A message from this form was already sent, with different words or Bots. Send again to post this as a new message.",
-            409,
-            randomUUID(),
-          );
-        return again(
-          "OpenBot didn't take the message, so nothing was sent. Try again.",
-          502,
-        );
-      }
-      remember(id, { decision, botIds });
-      return landing(room, id, botIds);
+      if (done.kind === "sent") return landing(done.room, done.id, done.botIds);
+      if (done.kind === "problem")
+        return html(renderProblem(done.notice, { draft: text }), done.status);
+      return roomPage(
+        done.room,
+        {
+          notice: done.notice,
+          draft: { text, bots: ticked },
+          nextId: done.nextId,
+        },
+        done.status,
+      );
     }
 
     if (req.method !== "GET") return new Response("Not found", { status: 404 });
@@ -383,6 +534,70 @@ export function groupRoomHandler(config: GroupRoomConfig) {
       );
     const sentId = url.searchParams.get("sent") ?? undefined;
     const wait = url.searchParams.get("wait") === "1";
+
+    if (part === "/call") {
+      if (!canWrite(room))
+        return html(
+          renderProblem("You can read this conversation but not talk in it."),
+          403,
+        );
+      try {
+        const members = await config.openbot.members(room.id);
+        return html(
+          renderCall(
+            {
+              conversation: room,
+              bots: members
+                .filter((x) => x.kind === "bot")
+                .map((x) => ({ id: x.id, name: x.name ?? x.id })),
+            },
+            csrf,
+          ),
+          200,
+          CALL_CSP,
+        );
+      } catch (e) {
+        console.error(`group-room: reading members failed: ${describe(e)}`);
+        return html(
+          renderProblem(
+            "Couldn't read who's in this conversation from OpenBot. Reload to try again.",
+          ),
+          502,
+        );
+      }
+    }
+
+    if (part === "/answers") {
+      if (!sentId)
+        return Response.json(
+          { error: "Which message?" },
+          { status: 400, headers: SECURITY },
+        );
+      try {
+        const members = await config.openbot.members(room.id);
+        // Only Bots in the room, each once: the ones the message asked.
+        const inRoom = new Set(
+          members.filter((x) => x.kind === "bot").map((x) => x.id),
+        );
+        const asked = [
+          ...new Set(
+            (url.searchParams.get("bots") ?? "")
+              .split(",")
+              .filter((b) => inRoom.has(b)),
+          ),
+        ];
+        const after = await config.openbot.after(room.id, sentId);
+        return Response.json(answersTo(after, asked, members), {
+          headers: SECURITY,
+        });
+      } catch (e) {
+        console.error(`group-room: reading answers failed: ${describe(e)}`);
+        return Response.json(
+          { error: "Couldn't read the messages from OpenBot." },
+          { status: 502, headers: SECURITY },
+        );
+      }
+    }
 
     if (frame) {
       const reloads = Math.max(0, Number(url.searchParams.get("reloads")) || 0);

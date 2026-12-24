@@ -14,6 +14,15 @@ import {
 } from "../../../app/src/lib/api/generated/conversations/conversations.zod";
 import { GetPersonResponse } from "../../../app/src/lib/api/generated/people/people.zod";
 import {
+  forSpeech,
+  MAX_SPOKEN,
+  type Recognition,
+  startCall,
+  type Utterance,
+  type Voice,
+  voiceFor,
+} from "../src/call-client";
+import {
   languageModel,
   MAX_SPEAKERS,
   MAX_TRANSCRIPT,
@@ -834,4 +843,592 @@ test("the messages frame shows the newest first, escaped, reloads only while a B
   expect(refresh()).toBeUndefined();
   // Each reload read this one conversation, never the list of all of them.
   expect(listCalls).toBe(0);
+});
+
+// ---- Talking to a room -------------------------------------------------------------------------
+//
+// The call page's own script, run in a document holding the page the server drew, with speech the
+// test controls: recognition that "hears" what the test says, and a voice that "speaks" until the
+// test says it has finished. Its requests go to the real handler, and through it to the fake
+// OpenBot and the model, as the browser's would.
+
+/** Speech recognition the test speaks into: each listen is one instance. */
+class FakeRecognition implements Recognition {
+  static made: FakeRecognition[] = [];
+  lang = "";
+  interimResults = false;
+  continuous = true;
+  maxAlternatives = 0;
+  processLocally?: boolean;
+  onresult: Recognition["onresult"] = null;
+  onerror: Recognition["onerror"] = null;
+  onend: Recognition["onend"] = null;
+  started = false;
+  aborted = false;
+  start() {
+    this.started = true;
+    FakeRecognition.made.push(this);
+  }
+  abort() {
+    this.aborted = true;
+  }
+  /** The person says this, then stops. */
+  hear(text: string) {
+    this.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: text } }],
+    });
+    this.onend?.();
+  }
+  fail(error: string) {
+    this.onerror?.({ error });
+    this.onend?.();
+  }
+}
+
+class FakeUtterance implements Utterance {
+  voice: Voice | null = null;
+  pitch = 1;
+  lang = "";
+  onend: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public text: string) {}
+}
+
+const VOICES: Voice[] = [
+  { name: "Ava", lang: "en-US" },
+  { name: "Amélie", lang: "fr-FR" },
+  { name: "Ben", lang: "en-GB" },
+];
+
+async function until(ok: () => boolean, what: string) {
+  for (let i = 0; i < 400; i++) {
+    if (ok()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+/** The call page, loaded and started, with speech the test controls. */
+async function call(
+  opts: {
+    recognition?: boolean;
+    /** The browser has no voices until the test fires voiceschanged. */
+    voicesLate?: boolean;
+    /** Sees each request first, and may answer it instead of the handler. */
+    intercept?: (
+      url: string,
+      init: RequestInit | undefined,
+      send: () => Promise<Response>,
+    ) => Promise<Response> | undefined;
+  } = {},
+) {
+  FakeRecognition.made = [];
+  const res = await get("/r/c-room/call");
+  const window = new Window({ url: `${ORIGIN}/r/c-room/call` });
+  window.document.write(await res.text());
+  const spoken: FakeUtterance[] = [];
+  let cancelled = 0;
+  let answersAsked = 0;
+  let voicesReady = !opts.voicesLate;
+  const voicesListeners: (() => void)[] = [];
+  const synth = {
+    getVoices: () => (voicesReady ? VOICES : []),
+    addEventListener: (_: "voiceschanged", listener: () => void) =>
+      voicesListeners.push(listener),
+    speak: (u: Utterance) => spoken.push(u as FakeUtterance),
+    cancel: () => {
+      cancelled++;
+      spoken.at(-1)?.onend?.();
+    },
+  };
+  const doc = window.document as unknown as Document;
+  startCall({
+    doc,
+    Recognition: opts.recognition === false ? undefined : FakeRecognition,
+    synth,
+    Utterance: FakeUtterance,
+    fetch: (url, init) => {
+      if (url.includes("/answers")) answersAsked++;
+      const send = () =>
+        handler(
+          new Request(`${ORIGIN}${url}`, {
+            ...init,
+            headers: { ...auth, origin: ORIGIN },
+          }),
+        );
+      return opts.intercept?.(url, init, send) ?? send();
+    },
+    newId: () => `said-${Math.random().toString(36).slice(2, 10)}`,
+    lang: "en-US",
+    pollMs: 5,
+    restartMs: 5,
+    requestMs: 40,
+    voicesMs: 2000,
+  });
+  const $ = (id: string) => doc.getElementById(id) as HTMLElement;
+  const log = () =>
+    [...doc.querySelectorAll("#log > li")].map((li) =>
+      (li.textContent ?? "").replace(/\s+/g, " ").trim(),
+    );
+  return {
+    $,
+    log,
+    spoken,
+    cancelled: () => cancelled,
+    answersAsked: () => answersAsked,
+    /** The browser's voices arrive. */
+    loadVoices() {
+      voicesReady = true;
+      for (const l of voicesListeners) l();
+    },
+    listening: () => FakeRecognition.made.at(-1) as FakeRecognition,
+    /** The Bot's queued turn for the last message sent finishes with this answer. */
+    answer(botId: string, text: string) {
+      const turn = convs[0]?.messages.find(
+        (m) =>
+          m.role === "bot" && m.botId === botId && m.status !== "completed",
+      );
+      if (!turn) throw new Error(`no turn for ${botId}`);
+      turn.status = "completed";
+      turn.text = text;
+    },
+  };
+}
+
+test("the call page runs only its own script, from this origin, and a read-only member can't talk", async () => {
+  const res = await get("/r/c-room/call");
+  const csp = res.headers.get("content-security-policy") ?? "";
+  expect(csp).toContain("script-src 'self'");
+  expect(csp).toContain("connect-src 'self'");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).not.toContain("unsafe-eval");
+  expect(csp.match(/script-src[^;]*/)?.[0]).not.toContain("unsafe-inline");
+  const doc = parseDoc(await res.text());
+  const scripts = [...doc.querySelectorAll("script")];
+  expect(
+    scripts.map((x) => [x.getAttribute("src"), x.getAttribute("type")]),
+  ).toEqual([["/call.js", "module"]]);
+  expect(scripts[0]?.textContent).toBe("");
+  expect(
+    JSON.parse(doc.getElementById("call")?.getAttribute("data-bots") ?? ""),
+  ).toEqual(convs[0]?.bots);
+
+  // The script itself: JavaScript, compiled from the TypeScript, behind the same password.
+  expect((await handler(new Request(`${ORIGIN}/call.js`))).status).toBe(401);
+  const js = await get("/call.js");
+  expect(js.headers.get("content-type")).toContain("text/javascript");
+  expect(js.headers.get("x-content-type-options")).toBe("nosniff");
+  const code = await js.text();
+  expect(() =>
+    new Bun.Transpiler({ loader: "js" }).transformSync(code),
+  ).not.toThrow();
+  expect(code).toContain("startCall");
+
+  // The room page offers it; a read-only member gets neither the link nor the page.
+  expect(
+    (await page("/r/c-room")).doc.querySelector(
+      'a.talk[href="/r/c-room/call"]',
+    ),
+  ).not.toBeNull();
+  if (convs[0]) convs[0].access = "read";
+  expect((await page("/r/c-room")).doc.querySelector("a.talk")).toBeNull();
+  expect((await get("/r/c-room/call")).status).toBe(403);
+});
+
+test("what's said goes through the room like a typed message, and the answer is read aloud in its Bot's voice, then it listens again", async () => {
+  const c = await call();
+  c.$("start").click();
+  await until(() => FakeRecognition.made.length === 1, "listening");
+  expect(c.$("stop").hidden).toBe(false);
+  expect(c.$("start").hidden).toBe(true);
+  // Recognised by the browser's service here, and the page says so.
+  expect(c.$("where").textContent).toContain("speech service");
+  c.listening().hear("Can someone find three cafés downtown we could pitch?");
+
+  // Sent as the person, to the Bot the chooser picked, with the reason shown.
+  await until(() => sends.length === 1, "the message to be sent");
+  expect(lastSend().botIds).toEqual(["lead-finder"]);
+  expect((lastSend() as { text?: string }).text).toBe(
+    "Can someone find three cafés downtown we could pitch?",
+  );
+  await until(() => c.log().length >= 2, "the decision");
+  expect(c.log()[0]).toContain("Asked Lead Finder");
+  expect(c.log()[0]).toContain("The message asks for new prospects.");
+
+  // Nothing is said, and nothing listens, until the Bot's answer is finished.
+  await Bun.sleep(30);
+  expect(c.spoken).toHaveLength(0);
+  expect(FakeRecognition.made).toHaveLength(1);
+  c.answer(
+    "lead-finder",
+    "**Three cafés:** [Bean There](https://bean.example), Daily Grind and Kopi. See https://x.example for more.",
+  );
+  await until(() => c.spoken.length === 1, "the answer to be spoken");
+  const u = c.spoken[0] as FakeUtterance;
+  expect(u.text).toBe(
+    "Three cafés: Bean There, Daily Grind and Kopi. See a link for more.",
+  );
+  // Lead Finder is the room's second Bot: the second English voice.
+  expect(u.voice?.name).toBe("Ben");
+  expect(c.log()[0]).toContain("Lead Finder");
+  expect(c.$("skip").hidden).toBe(false);
+  await Bun.sleep(30);
+  expect(FakeRecognition.made).toHaveLength(1);
+
+  // Once it has finished speaking, it listens again.
+  u.onend?.();
+  await until(() => FakeRecognition.made.length === 2, "listening again");
+  expect(c.$("skip").hidden).toBe(true);
+
+  // Ending the call stops listening, and nothing more happens.
+  c.$("stop").click();
+  expect(c.listening().aborted).toBe(true);
+  expect(c.$("start").hidden).toBe(false);
+});
+
+test("several Bots answer in turn, each in its own voice, and Skip moves to the next", async () => {
+  modelReply = () => ({
+    speakers: [
+      { botId: "estimator", why: "Prices." },
+      { botId: "data-analyst", why: "Numbers." },
+    ],
+    noneBecause: "",
+  });
+  const c = await call();
+  c.$("start").click();
+  await until(() => FakeRecognition.made.length === 1, "listening");
+  c.listening().hear(
+    "What would the fence cost, and what did we charge last time?",
+  );
+  await until(() => sends.length === 1, "the message to be sent");
+  c.answer("estimator", "About two thousand dollars.");
+  c.answer("data-analyst", "Last time it was eighteen hundred.");
+  await until(() => c.spoken.length === 1, "the first answer");
+  expect(c.spoken[0]?.voice?.name).toBe("Ava");
+  c.$("skip").click();
+  expect(c.cancelled()).toBe(1);
+  await until(() => c.spoken.length === 2, "the second answer");
+  expect(c.spoken[1]?.text).toBe("Last time it was eighteen hundred.");
+  // Data Analyst is the third Bot, with two English voices: the first again, higher.
+  expect(c.spoken[1]?.voice?.name).toBe("Ava");
+  expect(c.spoken[1]?.pitch).toBeGreaterThan(1);
+  c.spoken[1]?.onend?.();
+  await until(() => FakeRecognition.made.length === 2, "listening again");
+  c.$("stop").click();
+});
+
+test("a message for the people waits for no Bot: it listens again straight away", async () => {
+  modelReply = () => ({
+    speakers: [],
+    noneBecause: "Ben is being thanked.",
+  });
+  const c = await call();
+  c.$("start").click();
+  await until(() => FakeRecognition.made.length === 1, "listening");
+  c.listening().hear("Thanks Ben, great work.");
+  await until(() => FakeRecognition.made.length === 2, "listening again");
+  expect(c.answersAsked()).toBe(0);
+  expect(lastSend().botIds).toBeUndefined();
+  expect(c.log()[0]).toContain("No Bot was asked");
+  expect(c.log()[0]).toContain("Ben is being thanked.");
+  expect(c.spoken).toHaveLength(0);
+  // Silence just listens again.
+  c.listening().hear("");
+  await until(
+    () => FakeRecognition.made.length === 3,
+    "listening after silence",
+  );
+  expect(sends).toHaveLength(1);
+  c.$("stop").click();
+});
+
+test("a refused microphone ends the call and says how to fix it; a browser that can't listen says so", async () => {
+  let c = await call();
+  c.$("start").click();
+  await until(() => FakeRecognition.made.length === 1, "listening");
+  c.listening().fail("not-allowed");
+  expect(c.$("status").textContent).toContain(
+    "Allow this page to use the microphone",
+  );
+  expect(c.$("start").hidden).toBe(false);
+  await Bun.sleep(30);
+  expect(FakeRecognition.made).toHaveLength(1);
+  expect(sends).toHaveLength(0);
+
+  c = await call({ recognition: false });
+  expect((c.$("start") as HTMLButtonElement).disabled).toBe(true);
+  expect(c.$("status").textContent).toContain("can't listen");
+});
+
+test("a spoken message is refused without the page's token, and sends nothing", async () => {
+  const data = new FormData();
+  data.set("csrf", "x".repeat(64));
+  data.set("id", "said-x");
+  data.set("text", "hello");
+  const res = await handler(
+    new Request(`${ORIGIN}/r/c-room/say`, {
+      method: "POST",
+      headers: { ...auth, origin: ORIGIN },
+      body: data,
+    }),
+  );
+  expect(res.status).toBe(403);
+  expect((await res.json()).ok).toBe(false);
+  expect(sends).toHaveLength(0);
+});
+
+test("an answer is read aloud without markdown, code or addresses, and a long one stops where the room carries on", () => {
+  expect(
+    forSpeech(
+      "# Plan\n```js\nrun()\n```\n- *one*: run `npm ci` first\n- see ![chart](c.png), <https://a.example/x>, www.b.example, shop.example.com/p and mailto:ana@example.com or ben@shop.co.zw",
+    ),
+  ).toBe(
+    "Plan (There's code in the room.) - one: run (code) first - see chart, a link, a link, a link and an email address or an email address",
+  );
+  const long = `${"This is a sentence. ".repeat(200)}`;
+  const said = forSpeech(long);
+  expect(said.endsWith("The rest is in the room.")).toBe(true);
+  expect(said.length).toBeLessThanOrEqual(MAX_SPOKEN + 30);
+  expect(said).toContain("sentence. The rest");
+});
+
+test("each Bot gets a voice in the page's language, and the same voice higher or lower when there are more Bots than voices", () => {
+  const bots = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+  const v = (id: string) => voiceFor(id, bots, VOICES, "en-US");
+  expect(
+    [v("a"), v("b"), v("c"), v("d")].map((x) => [x.voice?.name, x.pitch]),
+  ).toEqual([
+    ["Ava", 1],
+    ["Ben", 1],
+    ["Ava", 1.2],
+    ["Ben", 1.2],
+  ]);
+  expect(voiceFor("a", bots, VOICES, "fr-FR").voice?.name).toBe("Amélie");
+  expect(voiceFor("a", bots, [], "en-US")).toEqual({ voice: null, pitch: 1 });
+});
+
+test("ending a call and starting another at once never leaves two listeners", async () => {
+  const c = await call();
+  c.$("start").click();
+  await until(() => FakeRecognition.made.length === 1, "listening");
+  // Silence: the old call schedules a listen, and the person ends and starts again before it runs.
+  c.listening().hear("");
+  c.$("stop").click();
+  c.$("start").click();
+  await until(
+    () => FakeRecognition.made.length >= 2,
+    "listening in the new call",
+  );
+  await Bun.sleep(40);
+  // The first call's listener was ended with it; the new call has exactly one.
+  expect(FakeRecognition.made.filter((r) => !r.aborted)).toHaveLength(1);
+  expect(FakeRecognition.made).toHaveLength(2);
+  c.$("stop").click();
+});
+
+/** Starts a call and says this, returning once the message is sent. */
+async function saying(c: Awaited<ReturnType<typeof call>>, text: string) {
+  c.$("start").click();
+  await until(() => FakeRecognition.made.length >= 1, "listening");
+  const before = sends.length;
+  c.listening().hear(text);
+  await until(() => sends.length > before, "the message to be sent");
+}
+
+test("only the asked Bot's own turn is its answer: another person's message and its answer in between are never read out", async () => {
+  const c = await call();
+  await saying(c, "Find three cafés we could pitch.");
+  // Ben asks the Estimator something in the meantime, and it answers him first.
+  convs[0]?.messages.push(
+    said(
+      "ben-q",
+      "person",
+      "@Estimator what's our rate for gates?",
+      "user_ben",
+    ),
+    said("ben-a", "bot", "Gates are $300 each.", "estimator"),
+  );
+  await Bun.sleep(30);
+  expect(c.spoken).toHaveLength(0);
+  c.answer("lead-finder", "Bean There, Daily Grind and Kopi.");
+  await until(() => c.spoken.length === 1, "the answer");
+  expect(c.spoken[0]?.text).toBe("Bean There, Daily Grind and Kopi.");
+  expect(c.log().join(" ")).not.toContain("Gates are $300 each.");
+  c.spoken[0]?.onend?.();
+  c.$("stop").click();
+});
+
+test("an answer is found however far back the message has gone in a busy room", async () => {
+  const c = await call();
+  await saying(c, "Find three cafés we could pitch.");
+  // More than a page of other messages after it before the answer is read.
+  for (let i = 0; i < 130; i++)
+    convs[0]?.messages.push(
+      said(`busy-${i}`, "person", `Chat ${i}`, "user_ben"),
+    );
+  c.answer("lead-finder", "Bean There, Daily Grind and Kopi.");
+  await until(() => c.spoken.length === 1, "the answer");
+  expect(c.spoken[0]?.text).toBe("Bean There, Daily Grind and Kopi.");
+  c.spoken[0]?.onend?.();
+  c.$("stop").click();
+});
+
+test("a send whose answer was lost is tried again as the same message, never a second one", async () => {
+  let dropped = false;
+  const c = await call({
+    intercept: (url, _init, send) => {
+      if (!url.endsWith("/say") || dropped) return undefined;
+      dropped = true;
+      // The room takes it; the answer never reaches the browser.
+      return send().then(() => {
+        throw new TypeError("network error");
+      });
+    },
+  });
+  await saying(c, "Find three cafés we could pitch.");
+  await until(
+    () => c.log().some((l) => l.startsWith("Asked Lead Finder")),
+    "the decision",
+  );
+  expect(sends).toHaveLength(1);
+  expect(
+    convs[0]?.messages.filter(
+      (m) => m.text === "Find three cafés we could pitch.",
+    ),
+  ).toHaveLength(1);
+  c.$("stop").click();
+});
+
+test("a request that never answers is given up on, and the call carries on", async () => {
+  let hung = 0;
+  const c = await call({
+    intercept: (url, init) => {
+      if (!url.includes("/answers") || hung >= 2) return undefined;
+      hung++;
+      // Never settles, until the page gives up on it.
+      return new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener("abort", () =>
+          reject(new Error("aborted")),
+        ),
+      );
+    },
+  });
+  await saying(c, "Find three cafés we could pitch.");
+  c.answer("lead-finder", "Bean There, Daily Grind and Kopi.");
+  await until(
+    () => c.spoken.length === 1,
+    "the answer after the hung requests",
+  );
+  expect(hung).toBe(2);
+  c.spoken[0]?.onend?.();
+  c.$("stop").click();
+});
+
+test("when no answer comes in time, the call says so before it listens again", async () => {
+  const c = await call();
+  await saying(c, "Find three cafés we could pitch.");
+  // Lead Finder never finishes.
+  await until(() => FakeRecognition.made.length === 2, "listening again");
+  expect(c.log()[0]).toContain("No answer yet");
+  expect(c.spoken).toHaveLength(0);
+  c.$("stop").click();
+});
+
+test("a voice from an ended call that finishes late changes nothing in the next one", async () => {
+  const c = await call();
+  await saying(c, "Find three cafés we could pitch.");
+  c.answer("lead-finder", "Bean There, Daily Grind and Kopi.");
+  await until(() => c.spoken.length === 1, "the answer");
+  // The browser reports the old voice finished only later, as browsers may.
+  const old = c.spoken[0] as FakeUtterance;
+  const lateEnd = old.onend;
+  const lateError = old.onerror;
+  old.onend = null;
+  old.onerror = null;
+  c.$("stop").click();
+
+  // A new call, with a Bot speaking in it.
+  await saying(c, "And what did we charge last time?");
+  c.answer("lead-finder", "Eighteen hundred.");
+  await until(() => c.spoken.length === 2, "the new call's answer");
+  const listeners = FakeRecognition.made.length;
+
+  lateEnd?.();
+  lateError?.();
+  await Bun.sleep(30);
+  // Still speaking the new answer: nobody listening over it, Skip still there.
+  expect(FakeRecognition.made).toHaveLength(listeners);
+  expect(c.$("skip").hidden).toBe(false);
+  expect(c.$("status").textContent).toContain("is speaking");
+  c.spoken[1]?.onend?.();
+  await until(
+    () => FakeRecognition.made.length === listeners + 1,
+    "listening again",
+  );
+  c.$("stop").click();
+});
+
+test("when the browser's voices load late, the first answer still gets its Bot's voice", async () => {
+  const c = await call({ voicesLate: true });
+  await saying(c, "Find three cafés we could pitch.");
+  c.answer("lead-finder", "Bean There, Daily Grind and Kopi.");
+  await Bun.sleep(30);
+  expect(c.spoken).toHaveLength(0);
+  c.loadVoices();
+  await until(() => c.spoken.length === 1, "the answer");
+  expect(c.spoken[0]?.voice?.name).toBe("Ben");
+  c.spoken[0]?.onend?.();
+  c.$("stop").click();
+});
+
+test("the script the server serves starts the call page by itself", async () => {
+  // The served /call.js, run as the browser runs it: as a module, in a page with the call page's
+  // document and the browser's speech, starting itself.
+  const code = await (await get("/call.js")).text();
+  const file = join(import.meta.dir, `.served-call-${process.pid}.mjs`);
+  await Bun.write(file, code);
+  const window = new Window({ url: `${ORIGIN}/r/c-room/call` });
+  window.document.write(await (await get("/r/c-room/call")).text());
+  const g = globalThis as Record<string, unknown>;
+  const saved = Object.fromEntries(
+    [
+      "document",
+      "SpeechRecognition",
+      "speechSynthesis",
+      "SpeechSynthesisUtterance",
+    ].map((k) => [k, g[k]]),
+  );
+  FakeRecognition.made = [];
+  try {
+    g.document = window.document;
+    g.SpeechRecognition = FakeRecognition;
+    g.speechSynthesis = { getVoices: () => VOICES, speak() {}, cancel() {} };
+    g.SpeechSynthesisUtterance = FakeUtterance;
+    await import(file);
+    (
+      window.document.getElementById("start") as unknown as HTMLButtonElement
+    ).click();
+    await until(
+      () => FakeRecognition.made.length === 1,
+      "the served script to listen",
+    );
+    expect(window.document.getElementById("status")?.textContent).toBe(
+      "Listening.",
+    );
+  } finally {
+    for (const [k, v] of Object.entries(saved)) g[k] = v;
+    await Bun.file(file).delete();
+  }
+});
+
+test("ending a call while the voices are still loading says nothing afterwards", async () => {
+  const c = await call({ voicesLate: true });
+  await saying(c, "Find three cafés we could pitch.");
+  c.answer("lead-finder", "Bean There, Daily Grind and Kopi.");
+  await Bun.sleep(30);
+  c.$("stop").click();
+  c.loadVoices();
+  await Bun.sleep(30);
+  expect(c.spoken).toHaveLength(0);
 });

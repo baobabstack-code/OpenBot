@@ -23,9 +23,9 @@ function when(iso: string | null | undefined): string {
 function shell(
   title: string,
   body: string,
-  opts: { reload?: string; frame?: boolean } = {},
+  opts: { reload?: string; frame?: boolean; script?: string } = {},
 ): string {
-  const { reload, frame } = opts;
+  const { reload, frame, script } = opts;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -33,6 +33,7 @@ function shell(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${reload ? `<meta http-equiv="refresh" content="${RELOAD_SECONDS}; url=${esc(reload)}">` : ""}
 <title>${esc(title)}</title>
+${script ? `<script type="module" src="${esc(script)}"></script>` : ""}
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#111214);--ink:light-dark(#111214,#ececee);--mute:light-dark(#5c5f66,#9a9ca3);--rule:light-dark(#e3e4e7,#2a2c30);--soft:light-dark(#f4f5f6,#1b1c1f);--accent:light-dark(#0b5d63,#5cc7cf);--bad:light-dark(#b42318,#ff8a80)}
 *{box-sizing:border-box;min-width:0}
@@ -61,6 +62,13 @@ textarea{font:inherit;width:100%;min-height:96px;padding:10px;border:1px solid v
 fieldset{border:1px solid var(--rule);border-radius:8px;padding:8px 12px;margin:0}
 legend{color:var(--mute);font-size:14px;padding:0 4px}
 label.pick{display:flex;gap:8px;align-items:center;min-height:32px}
+a.talk{font-weight:600}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+.heard{min-height:1.6em;font-style:italic;color:var(--mute);overflow-wrap:anywhere}
+ol.log{list-style:none;margin:0;padding:0}
+ol.log>li{padding:10px 0;border-bottom:1px solid var(--rule)}
+ol.log>li.chose{color:var(--mute)}
+ol.log>li.error .who{color:var(--bad)}
 iframe{width:100%;height:min(60vh,560px);border:1px solid var(--rule);border-radius:10px;background:var(--bg)}
 body.frame main{padding:4px 14px}
 </style>
@@ -189,6 +197,7 @@ export function renderRoom(
     `<p><a href="/">All rooms</a></p>
 <h1>${esc(c.summary ?? c.name)}</h1>
 <p class="muted">${people.length} ${people.length === 1 ? "person" : "people"} and ${bots.length} Bot${bots.length === 1 ? "" : "s"}.${open}</p>
+${p.writable && bots.length ? `<p><a class="talk" href="${esc(roomPath(c.id))}/call">Talk to this room</a> <span class="muted">Speak instead of typing, and hear each Bot answer.</span></p>` : ""}
 <h2>Bots here</h2>
 ${botList}
 ${p.notice ? `<p class="error" role="status">${esc(p.notice)}</p>` : ""}
@@ -255,4 +264,41 @@ export function renderMessages(p: {
       ? `${status}<ol class="messages">${items}</ol>`
       : `${status}<p class="muted">Nothing has been said here yet.</p>`;
   return shell("Newest messages", body, { reload, frame: true });
+}
+
+/** Where the call page's script is served, by this page's own origin. */
+export const CALL_SCRIPT = "/call.js";
+
+/**
+ * The call page: talk to a room. Its script listens, sends what was said through the room, and reads
+ * each Bot's answer aloud; this page is what it works on.
+ */
+export function renderCall(
+  p: {
+    conversation: { id: string; name: string; summary?: string | null };
+    bots: { id: string; name: string }[];
+  },
+  csrf: string,
+): string {
+  const c = p.conversation;
+  const title = c.summary ?? c.name;
+  return shell(
+    `Talk: ${title}`,
+    `<p><a href="${esc(roomPath(c.id))}">Back to the room</a></p>
+<h1>Talk: ${esc(title)}</h1>
+<div id="call" data-room="${esc(c.id)}" data-csrf="${esc(csrf)}" data-bots="${esc(JSON.stringify(p.bots.map((b) => ({ id: b.id, name: b.name }))))}">
+<p class="lede">Speak, and what you say goes to the room as your message: every person here sees it. The room decides which Bots answer, and each answer is read aloud in that Bot's voice. To ask a particular Bot, say its name: the room hears it.</p>
+<p class="muted" id="where">${p.bots.length} Bot${p.bots.length === 1 ? "" : "s"} here: ${esc(p.bots.map((b) => b.name).join(", ") || "none")}.</p>
+<div class="controls">
+<button type="button" id="start">Start talking</button>
+<button type="button" id="stop" hidden>End call</button>
+<button type="button" id="skip" hidden>Skip this answer</button>
+</div>
+<p id="status" role="status" aria-live="polite">This page needs JavaScript to listen and speak.</p>
+<p class="heard" id="heard" aria-live="polite"></p>
+<h2>This call, newest first</h2>
+<ol class="log" id="log"></ol>
+</div>`,
+    { script: CALL_SCRIPT },
+  );
 }
