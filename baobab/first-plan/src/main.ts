@@ -4,7 +4,7 @@
  * only; see ../README.md.
  */
 
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { takeStateLock } from "./lock";
 import { OpenBot } from "./openbot";
 import { loadState, nextLookMs, planOnce, type State, saveState } from "./plan";

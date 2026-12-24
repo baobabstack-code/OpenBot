@@ -3,7 +3,7 @@
  * Langfuse, which grades them. Configuration is environment only; see ../README.md.
  */
 
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { takeStateLock } from "../../first-plan/src/lock";
 import { LangfuseSink } from "./langfuse";
 import { OpenBot } from "./openbot";
