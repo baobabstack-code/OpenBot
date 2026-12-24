@@ -1,0 +1,53 @@
+# Evals and the fleet page, as one Coolify resource: they need Langfuse (Langfuse Cloud's free plan
+# works). Optional: add it once OpenBot runs and you have Langfuse keys (README.md beside this file).
+#
+# In Coolify: Docker Compose build pack, Base Directory "/", Docker Compose Location
+# "/deploy/baobab/coolify/evals.compose.yml". Domains: fleet https://fleet.<DOMAIN>:4620,
+# evals-scores https://scores.<DOMAIN>:4610. evals-sync has no domain.
+
+x-service: &service
+  build:
+    context: .
+    dockerfile: deploy/baobab/services.Dockerfile
+  restart: unless-stopped
+  mem_limit: 256m
+
+x-langfuse: &langfuse-env
+  LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?}
+
+services:
+  evals-sync:
+    <<: *service
+    command: ["bun", "baobab/evals-sync/src/main.ts"]
+    environment:
+      <<: *langfuse-env
+      OPENBOT_URL: https://${DOMAIN:?}
+      OPENBOT_API_KEY: ${OPENBOT_API_KEY:?}
+      EVALS_STATE_FILE: /data/evals-sync-state.json
+    volumes:
+      - evals-sync-state:/data
+
+  evals-scores:
+    <<: *service
+    command: ["bun", "baobab/evals-scores/src/main.ts"]
+    environment:
+      <<: *langfuse-env
+      PORT: "4610"
+      EVALS_SCORES_KEY: ${EVALS_SCORES_KEY:?}
+      EVALS_SCORES_BOTS: ${EVALS_SCORES_BOTS:?}
+
+  fleet:
+    <<: *service
+    command: ["bun", "baobab/fleet/src/main.ts"]
+    environment:
+      <<: *langfuse-env
+      PORT: "4620"
+      OPENBOT_URL: https://${DOMAIN}
+      OPENBOT_PUBLIC_URL: https://${DOMAIN}
+      OPENBOT_API_KEY: ${OPENBOT_API_KEY}
+      FLEET_PASSWORD: ${FLEET_PASSWORD:?}
+
+volumes:
+  evals-sync-state:

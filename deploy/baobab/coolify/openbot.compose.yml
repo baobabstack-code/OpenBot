@@ -1,0 +1,63 @@
+# OpenBot under Coolify: the database and OpenBot (with the fork's app and the small-business
+# package), as one Coolify resource. README.md beside this file says how to add it.
+#
+# In Coolify: Docker Compose build pack, Base Directory "/", Docker Compose Location
+# "/deploy/baobab/coolify/openbot.compose.yml". Coolify builds from the repository, and its proxy
+# gives OpenBot its domain and HTTPS: set the openbot service's domain to https://<DOMAIN>:3001.
+# Every ${VAR:?} below is required: Coolify won't deploy until it has a value.
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg17-trixie@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: openbot
+      POSTGRES_USER: openbot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "openbot", "-d", "openbot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  openbot:
+    build:
+      context: .
+      dockerfile: deploy/baobab/openbot.Dockerfile
+      args:
+        # The server tag backend-images.env pins (tests/baobab-deploy.test.ts keeps them equal).
+        OPENBOT_BACKEND_TAG: v1.2.25
+    restart: unless-stopped
+    # The server, the engine and the Bots' browser are in this one container. Raise it if Bots
+    # browse a lot and the server has room; it keeps OpenBot from starving the server's other apps.
+    mem_limit: 6g
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      # POSTGRES_PASSWORD goes into this address as it is: letters, digits, - and _ only
+      # (openssl rand -hex 24).
+      DATABASE_URL: postgres://openbot:${POSTGRES_PASSWORD}@postgres:5432/openbot
+      BETTER_AUTH_URL: https://${DOMAIN:?}
+      OPENBOT_PUBLIC_URL: https://${DOMAIN}
+      TRUSTED_ORIGINS: https://${DOMAIN}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
+      KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?}
+      INITIAL_ADMIN_EMAILS: ${INITIAL_ADMIN_EMAILS:?}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:?}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:?}
+      INTELLIGENCE_API_URL: ${INTELLIGENCE_API_URL:?}
+      INTELLIGENCE_GATEWAY_WS_URL: ${INTELLIGENCE_GATEWAY_WS_URL:?}
+      CPK_INTELLIGENCE_API_KEY: ${CPK_INTELLIGENCE_API_KEY:?}
+      # The model is connected in the app (Settings, AI providers). An OpenAI key here is used instead.
+      OPENAI_API_KEY: ${OPENBOT_OPENAI_API_KEY:-}
+    volumes:
+      - openbot-workspace:/workspace
+
+volumes:
+  postgres-data:
+  openbot-workspace:

@@ -201,3 +201,116 @@ test("OpenBot is built at the server tag the checkout pins, and no .env reaches 
     expect(lines).toContain("**/.env.*");
   }
 });
+
+// ---- The same deployment under Coolify (deploy/baobab/coolify) ---------------------------------
+
+const coolifyDir = join(dir, "coolify");
+const coolifyFiles = [
+  "openbot.compose.yml",
+  "services.compose.yml",
+  "evals.compose.yml",
+  "media.compose.yml",
+];
+type CoolifyService = Service & {
+  mem_limit?: string;
+  build?: {
+    context: string;
+    dockerfile: string;
+    args?: Record<string, string>;
+  };
+  volumes?: string[];
+};
+const coolify = coolifyFiles.map((file) => ({
+  file,
+  text: read(join(coolifyDir, file)),
+  services: (
+    parse(read(join(coolifyDir, file)), { merge: true }) as {
+      services: Record<string, CoolifyService>;
+    }
+  ).services,
+}));
+const coolifyReadme = read(join(coolifyDir, "README.md"));
+
+test("under Coolify, every Baobab service runs in exactly one resource, with every setting it requires", () => {
+  for (const name of workspaces) {
+    const found = coolify.flatMap(({ file, services: s }) =>
+      Object.entries(s)
+        .filter(
+          ([, svc]) =>
+            svc.command?.join(" ") === `bun baobab/${name}/src/main.ts`,
+        )
+        .map(([, svc]) => ({ file, svc })),
+    );
+    expect(found, `baobab/${name} in the Coolify files`).toHaveLength(1);
+    const env = Object.keys(found[0]?.svc.environment ?? {});
+    for (const anyOf of requirements(
+      read(join(root, "baobab", name, "src/main.ts")),
+    ))
+      expect(
+        anyOf.some((setting) => env.includes(setting)),
+        `${name} needs one of ${anyOf.join(", ")}`,
+      ).toBe(true);
+    // Each resource has its own network, so the services reach OpenBot at its public address.
+    const url = found[0]?.svc.environment?.OPENBOT_URL;
+    if (url) expect(url).toStartWith("https://");
+  }
+});
+
+test("under Coolify, nothing publishes a port, every container has a memory limit, and OpenBot builds at the pinned tag", () => {
+  const pinned = read(join(root, "backend-images.env")).match(
+    /^OPENBOT_BACKEND_TAG=(.+)$/m,
+  )?.[1];
+  for (const { file, services: s } of coolify) {
+    expect(s.caddy, `${file} runs its own Caddy`).toBeUndefined();
+    for (const [name, svc] of Object.entries(s)) {
+      expect(svc.ports, `${file} ${name} publishes a port`).toBeUndefined();
+      expect(
+        svc.mem_limit,
+        `${file} ${name} has no memory limit`,
+      ).toBeDefined();
+      if (svc.build) {
+        expect(svc.build.context).toBe(".");
+        expect(read(join(root, svc.build.dockerfile)).length).toBeGreaterThan(
+          0,
+        );
+      }
+    }
+  }
+  const openbot = coolify[0]?.services.openbot;
+  expect(openbot?.build?.args?.OPENBOT_BACKEND_TAG).toBe(pinned);
+});
+
+test("the Coolify runbook gives each service the domain and port its file serves, and names every required setting", () => {
+  for (const { services: s } of coolify)
+    for (const [name, svc] of Object.entries(s)) {
+      const port = svc.environment?.PORT;
+      if (!port) continue;
+      const host = (ADDRESSES[name] as string).replace("{$DOMAIN}", "<DOMAIN>");
+      expect(coolifyReadme, `${name}'s domain`).toContain(
+        `https://${host}:${port}`,
+      );
+    }
+  expect(coolifyReadme).toContain("https://<DOMAIN>:3001");
+  for (const { text } of coolify)
+    for (const m of text
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("#"))
+      .join("\n")
+      .matchAll(/\$\{([A-Z0-9_]+):\?\}/g))
+      expect(coolifyReadme, `${m[1]} isn't in the runbook`).toContain(
+        m[1] as string,
+      );
+});
+
+test("the backup finds what it saves by label, so it works under Coolify too, and saves every data volume", () => {
+  const backup = read(join(dir, "backup.sh"));
+  expect(backup).toContain("label=com.docker.compose.service=openbot");
+  expect(backup).not.toContain("baobab_");
+  for (const { services: s } of coolify)
+    for (const svc of Object.values(s))
+      for (const v of svc.volumes ?? []) {
+        const volume = v.split(":")[0] as string;
+        if (volume !== "postgres-data")
+          expect(backup, `backup.sh doesn't save ${volume}`).toContain(volume);
+      }
+});

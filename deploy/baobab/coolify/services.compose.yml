@@ -1,0 +1,78 @@
+# The Baobab services that need only OpenBot and an API key, as one Coolify resource: the
+# knowledge, catch-up, plan-first and group-room pages, and the first-plan worker. Add it after
+# OpenBot runs and you've made an API key in it (README.md beside this file).
+#
+# In Coolify: Docker Compose build pack, Base Directory "/", Docker Compose Location
+# "/deploy/baobab/coolify/services.compose.yml". Domains: knowledge https://knowledge.<DOMAIN>:4630,
+# catch-up https://catchup.<DOMAIN>:4640, plan-first https://planfirst.<DOMAIN>:4650, group-room
+# https://room.<DOMAIN>:4651. first-plan has no domain.
+#
+# The services reach OpenBot at its public https address, through Coolify's proxy: each Coolify
+# resource has its own network, so that's the one address they share.
+
+x-service: &service
+  build:
+    context: .
+    dockerfile: deploy/baobab/services.Dockerfile
+  restart: unless-stopped
+  mem_limit: 256m
+
+x-openbot: &openbot-env
+  OPENBOT_URL: https://${DOMAIN:?}
+  OPENBOT_PUBLIC_URL: https://${DOMAIN}
+  OPENBOT_API_KEY: ${OPENBOT_API_KEY:?}
+
+services:
+  knowledge:
+    <<: *service
+    command: ["bun", "baobab/knowledge/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      PORT: "4630"
+      KNOWLEDGE_PASSWORD: ${KNOWLEDGE_PASSWORD:?}
+      KNOWLEDGE_PUBLIC_URL: https://knowledge.${DOMAIN}
+
+  catch-up:
+    <<: *service
+    command: ["bun", "baobab/catch-up/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      PORT: "4640"
+      CATCHUP_PASSWORD: ${CATCHUP_PASSWORD:?}
+      CATCHUP_PUBLIC_URL: https://catchup.${DOMAIN}
+      CATCHUP_MODEL: ${PAGES_MODEL:-openai:gemini-3.8-flash}
+      OPENAI_API_KEY: ${PAGES_MODEL_API_KEY:?}
+      OPENAI_BASE_URL: ${PAGES_MODEL_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}
+
+  plan-first:
+    <<: *service
+    command: ["bun", "baobab/plan-first/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      PORT: "4650"
+      PLANFIRST_PASSWORD: ${PLANFIRST_PASSWORD:?}
+      PLANFIRST_PUBLIC_URL: https://planfirst.${DOMAIN}
+
+  group-room:
+    <<: *service
+    command: ["bun", "baobab/group-room/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      PORT: "4651"
+      GROUP_ROOM_PASSWORD: ${GROUP_ROOM_PASSWORD:?}
+      GROUP_ROOM_PUBLIC_URL: https://room.${DOMAIN}
+      GROUP_ROOM_MODEL: ${PAGES_MODEL:-openai:gemini-3.8-flash}
+      OPENAI_API_KEY: ${PAGES_MODEL_API_KEY:?}
+      OPENAI_BASE_URL: ${PAGES_MODEL_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}
+
+  first-plan:
+    <<: *service
+    command: ["bun", "baobab/first-plan/src/main.ts"]
+    environment:
+      <<: *openbot-env
+      FIRST_PLAN_STATE_FILE: /data/first-plan-state.json
+    volumes:
+      - first-plan-state:/data
+
+volumes:
+  first-plan-state:
