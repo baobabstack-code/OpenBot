@@ -1,0 +1,42 @@
+# Video and speech for Bots, as one Coolify resource. Optional: add it once OpenBot runs and you
+# have a speech model (a Gemini key works for speech; video has no free tier). README.md beside this
+# file says how, and how to add it to OpenBot with "Add custom MCP".
+#
+# In Coolify: Docker Compose build pack, Base Directory "/", Docker Compose Location
+# "/deploy/baobab/coolify/media.compose.yml". Domain: media https://media.<DOMAIN>:4660.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  media:
+    build:
+      context: .
+      dockerfile: deploy/baobab/services.Dockerfile
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    labels:
+      baobab.openbot.part: media
+    command: ["bun", "baobab/media/src/main.ts"]
+    environment:
+      PORT: "4660"
+      HOST: 0.0.0.0
+      MEDIA_KEY: ${MEDIA_KEY:?}
+      MEDIA_PUBLIC_URL: https://media.${DOMAIN:?}
+      MEDIA_DIR: /data/media
+      MEDIA_VIDEO_MODEL: ${MEDIA_VIDEO_MODEL:-}
+      MEDIA_SPEECH_MODEL: ${MEDIA_SPEECH_MODEL:-}
+      MEDIA_SPEECH_VOICE: ${MEDIA_SPEECH_VOICE:-}
+      GOOGLE_GENERATIVE_AI_API_KEY: ${MEDIA_GOOGLE_API_KEY:-}
+      OPENAI_API_KEY: ${MEDIA_OPENAI_API_KEY:-}
+    volumes:
+      - media-data:/data
+
+volumes:
+  media-data:
+    labels:
+      baobab.openbot.volume: media-data

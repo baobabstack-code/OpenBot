@@ -1,5 +1,8 @@
 # Run Baobab Stack's OpenBot on one server
 
+**Running other apps on the same server?** Use [coolify/README.md](coolify/README.md) instead: the same
+OpenBot and services, with [Coolify](https://coolify.io) as the one front door for all your apps.
+
 This folder runs everything on one Linux server with Docker:
 - **OpenBot**, with the fork's own app (the nine role templates) and the small-business Bots;
 - **all nine Baobab services**;
