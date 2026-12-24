@@ -3,7 +3,9 @@
  * plan, once, and switches off anything it sets up before they choose. Configuration is environment
  * only; see ../README.md.
  */
+
 import { readFile, rm, writeFile } from "node:fs/promises";
+import { takeStateLock } from "./lock";
 import { OpenBot } from "./openbot";
 import { loadState, nextLookMs, planOnce, type State, saveState } from "./plan";
 
@@ -40,29 +42,11 @@ const openbot = new OpenBot(
 const statePath = process.env.FIRST_PLAN_STATE_FILE || "first-plan-state.json";
 const once = process.argv.includes("--once");
 
-// One worker per state file: two would each ask the same Bot. Taken with an exclusive create, and a
-// stale lock (its worker gone) is removed and taken the same way, so of two starters only one wins.
+// One worker per state file: two would each ask the same Bot (see lock.ts).
 const lockPath = `${statePath}.lock`;
-async function takeLock(): Promise<boolean> {
-  try {
-    await writeFile(lockPath, String(process.pid), { flag: "wx" });
-    return true;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-    return false;
-  }
-}
-if (!(await takeLock())) {
-  const holder = Number(await readFile(lockPath, "utf8").catch(() => "0"));
-  let alive = false;
-  try {
-    alive = holder > 0 && process.kill(holder, 0);
-  } catch {}
-  if (alive) fail(`another worker (pid ${holder}) is using ${statePath}.`);
-  await rm(lockPath, { force: true });
-  if (!(await takeLock()))
-    fail(`another worker took ${statePath} at the same moment.`);
-}
+const lock = await takeStateLock(lockPath);
+if (!lock.taken)
+  fail(`another worker (pid ${lock.holder}) is using ${statePath}.`);
 
 let state: State;
 try {

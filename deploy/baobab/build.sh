@@ -14,6 +14,19 @@ if [ -z "$OPENBOT_BACKEND_TAG" ]; then
 fi
 export OPENBOT_BACKEND_TAG
 
+# .env holds every secret: only its owner may read it.
+if [ ! -f "$here/.env" ]; then
+  echo "No .env here. Copy .env.example to .env and fill it in first (README.md, step 4)." >&2
+  exit 1
+fi
+chmod 600 "$here/.env"
+# The database password goes into a connection address as it is, where / @ : and the like break it.
+pg_password="$(sed -n 's/^POSTGRES_PASSWORD=//p' "$here/.env" | tail -1)"
+if ! printf '%s' "$pg_password" | grep -Eq '^[A-Za-z0-9_-]{16,}$'; then
+  echo "POSTGRES_PASSWORD must be at least 16 letters, digits, - or _. Make one with: openssl rand -hex 24" >&2
+  exit 1
+fi
+
 cd "$here"
 docker compose build openbot
 docker build -f services.Dockerfile -t baobab-services:local "$root"

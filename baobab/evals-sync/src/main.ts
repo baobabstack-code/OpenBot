@@ -2,7 +2,9 @@
  * The evals worker: every few minutes, sends the finished replies of the key holder's Bots to
  * Langfuse, which grades them. Configuration is environment only; see ../README.md.
  */
+
 import { readFile, rm, writeFile } from "node:fs/promises";
+import { takeStateLock } from "../../first-plan/src/lock";
 import { LangfuseSink } from "./langfuse";
 import { OpenBot } from "./openbot";
 import { loadState, saveState, syncOnce } from "./sync";
@@ -39,17 +41,9 @@ const once = process.argv.includes("--once");
 
 // One worker per state file: two would each send what the other is sending.
 const lockPath = `${statePath}.lock`;
-try {
-  await writeFile(lockPath, String(process.pid), { flag: "wx" });
-} catch {
-  const holder = Number(await readFile(lockPath, "utf8").catch(() => "0"));
-  let alive = false;
-  try {
-    alive = holder > 0 && process.kill(holder, 0);
-  } catch {}
-  if (alive) fail(`another worker (pid ${holder}) is using ${statePath}.`);
-  await writeFile(lockPath, String(process.pid));
-}
+const lock = await takeStateLock(lockPath);
+if (!lock.taken)
+  fail(`another worker (pid ${lock.holder}) is using ${statePath}.`);
 
 const sink = new LangfuseSink({
   baseUrl: required("LANGFUSE_BASE_URL"),

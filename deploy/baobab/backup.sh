@@ -1,24 +1,61 @@
 #!/usr/bin/env bash
-# Backs up what can't be made again: OpenBot's database, and the Baobab services' state and media.
-# Writes dated files to ./backups (or $1) and keeps the newest 14 of each. Run it daily from cron:
+# Backs up what can't be made again: OpenBot's database, the Bots' workspace, and the Baobab
+# services' state and media. Writes one dated set to ./backups (or $1) and keeps the newest 14 sets.
+# Run it daily from cron (the folder must exist before cron opens the log):
 #
-#   0 3 * * * cd /opt/openbot/deploy/baobab && ./backup.sh >> backups/backup.log 2>&1
+#   0 3 * * * cd /opt/openbot/deploy/baobab && mkdir -p backups && ./backup.sh >> backups/backup.log 2>&1
 #
 # Copy the backups folder off the server too: a backup on the same disk is gone with the disk.
+# README.md says how to restore one.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${1:-$here/backups}"
 keep=14
 mkdir -p "$out"
-stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
-
 cd "$here"
-docker compose exec -T postgres pg_dump -U openbot -d openbot --format=custom \
-  > "$out/openbot-$stamp.dump"
-docker run --rm -v baobab_baobab-state:/data:ro -v "$out":/out alpine \
-  tar -czf "/out/baobab-state-$stamp.tar.gz" -C /data .
 
-for kind in openbot baobab-state; do
-  ls -1t "$out"/"$kind"-* 2>/dev/null | tail -n +$((keep + 1)) | xargs -r rm -f
+# One backup at a time: two at once would write over each other.
+exec 9>"$out/.backup.lock"
+if ! flock -n 9; then
+  echo "Another backup is running; not starting a second." >&2
+  exit 1
+fi
+
+# A name no other run shares, even two in the same second.
+stamp="$(date -u +%Y-%m-%dT%H%M%SZ)-$$"
+set_dir="$out/$stamp"
+tmp="$out/.$stamp.partial"
+mkdir -p "$tmp"
+
+# The workers that keep state beside the database are paused while both are saved, so the state
+# files match the database: a Bot asked between the two would otherwise be marked done in one and
+# missing from the other. Only those running now are paused, and they are started again whatever
+# happens.
+workers=()
+for w in first-plan evals-sync; do
+  if docker compose ps --status running --services 2>/dev/null | grep -qx "$w"; then
+    workers+=("$w")
+  fi
 done
-echo "Backed up to $out ($stamp)."
+resume() { [ ${#workers[@]} -eq 0 ] || docker compose start "${workers[@]}" >/dev/null; }
+trap resume EXIT
+[ ${#workers[@]} -eq 0 ] || docker compose stop "${workers[@]}" >/dev/null
+
+docker compose exec -T postgres pg_dump -U openbot -d openbot --format=custom \
+  > "$tmp/openbot.dump"
+for volume in openbot-workspace first-plan-state evals-sync-state media-data; do
+  if docker volume inspect "baobab_$volume" >/dev/null 2>&1; then
+    docker run --rm -v "baobab_$volume":/data:ro -v "$tmp":/out alpine \
+      tar -czf "/out/$volume.tar.gz" -C /data .
+  fi
+done
+
+resume
+trap - EXIT
+
+# Only a set that finished whole gets its dated name: a run cut short leaves a .partial folder,
+# which is never mistaken for a backup and is cleared by the next run.
+mv "$tmp" "$set_dir"
+find "$out" -maxdepth 1 -name '.*.partial' -type d ! -name ".$stamp.partial" -exec rm -rf {} +
+ls -1dt "$out"/20*/ 2>/dev/null | tail -n +$((keep + 1)) | xargs -r rm -rf
+echo "Backed up to $set_dir."

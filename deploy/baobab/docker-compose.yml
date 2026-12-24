@@ -17,15 +17,14 @@ x-logging: &logging
 
 # What every Baobab service shares: one image, restarted if it stops, OpenBot over the private
 # network. Plain http to OpenBot is allowed there and only there (the *_ALLOW_HTTP settings), since
-# this network never leaves the server.
+# this network never leaves the server. Only a service that keeps state gets a volume, its own: no
+# service can read or change another's files.
 x-service: &service
   image: baobab-services:local
   restart: unless-stopped
   logging: *logging
   depends_on:
     - openbot
-  volumes:
-    - baobab-state:/data
 
 x-openbot: &openbot-env
   OPENBOT_URL: http://openbot:3001
@@ -63,6 +62,8 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      # POSTGRES_PASSWORD goes into this address as it is, so it must be letters, digits, - and _
+      # only (openssl rand -hex 24 makes one); build.sh refuses one that isn't.
       DATABASE_URL: postgres://openbot:${POSTGRES_PASSWORD}@postgres:5432/openbot
       BETTER_AUTH_URL: https://${DOMAIN}
       OPENBOT_PUBLIC_URL: https://${DOMAIN}
@@ -159,6 +160,8 @@ services:
       <<: *openbot-env
       FIRST_PLAN_ALLOW_HTTP: "1"
       FIRST_PLAN_STATE_FILE: /data/first-plan-state.json
+    volumes:
+      - first-plan-state:/data
 
   # ---- Services that need Langfuse (profile: evals) ----------------------------------------------
 
@@ -172,6 +175,8 @@ services:
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+    volumes:
+      - evals-sync-state:/data
 
   evals-scores:
     <<: *service
@@ -213,10 +218,14 @@ services:
       MEDIA_SPEECH_VOICE: ${MEDIA_SPEECH_VOICE:-}
       GOOGLE_GENERATIVE_AI_API_KEY: ${MEDIA_GOOGLE_API_KEY:-}
       OPENAI_API_KEY: ${MEDIA_OPENAI_API_KEY:-}
+    volumes:
+      - media-data:/data
 
 volumes:
   postgres-data:
   openbot-workspace:
-  baobab-state:
+  first-plan-state:
+  evals-sync-state:
+  media-data:
   caddy-data:
   caddy-config:

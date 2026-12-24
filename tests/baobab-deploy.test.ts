@@ -46,16 +46,61 @@ test("every Baobab service in the workspace runs in the deployment, in a profile
     expect(services[core]?.profiles).toBeUndefined();
 });
 
-test("each service is given every setting it refuses to start without", () => {
+/**
+ * The settings a service's main.ts refuses to start without. `required("X")` needs X; a call that
+ * chooses, such as `required(provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY")`,
+ * however it is wrapped, needs one of the names it chooses from.
+ */
+function requirements(main: string): string[][] {
+  return [...main.matchAll(/\brequired\(([^()]*)\)/g)]
+    .map((m) =>
+      [...(m[1] as string).matchAll(/"([A-Z0-9_]+)"/g)].map(
+        (n) => n[1] as string,
+      ),
+    )
+    .filter((names) => names.length > 0);
+}
+
+test("each service is given every setting it refuses to start without, including a model key chosen by provider", () => {
   for (const name of workspaces) {
     const main = read(join(root, "baobab", name, "src/main.ts"));
-    const required = [...main.matchAll(/required\("([A-Z0-9_]+)"\)/g)].map(
-      (m) => m[1] as string,
-    );
     const env = Object.keys(serviceFor(name)?.[1].environment ?? {});
-    for (const setting of required)
-      expect(env, `${name} needs ${setting}`).toContain(setting);
+    for (const anyOf of requirements(main))
+      expect(
+        anyOf.some((setting) => env.includes(setting)),
+        `${name} needs one of ${anyOf.join(", ")}`,
+      ).toBe(true);
   }
+  // The chooser is read: catch-up's key depends on its provider.
+  expect(
+    requirements(read(join(root, "baobab/catch-up/src/main.ts"))),
+  ).toContainEqual(["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]);
+});
+
+test("each service that keeps state has a volume of its own, and the backup saves every volume that holds data", () => {
+  const owners = new Map<string, string[]>();
+  for (const [name, s] of Object.entries(services))
+    for (const v of (s as { volumes?: string[] }).volumes ?? []) {
+      const volume = v.split(":")[0] as string;
+      if (volume.startsWith(".")) continue;
+      owners.set(volume, [...(owners.get(volume) ?? []), name]);
+    }
+  for (const [volume, names] of owners)
+    expect(names, `${volume} is shared by ${names.join(", ")}`).toHaveLength(1);
+  // A page that keeps nothing gets no volume.
+  for (const page of [
+    "knowledge",
+    "catch-up",
+    "plan-first",
+    "group-room",
+    "fleet",
+  ])
+    expect((services[page] as { volumes?: string[] }).volumes).toBeUndefined();
+  const backup = read(join(dir, "backup.sh"));
+  expect(backup).toContain("pg_dump");
+  for (const volume of owners.keys())
+    if (!["postgres-data", "caddy-data", "caddy-config"].includes(volume))
+      expect(backup, `backup.sh doesn't save ${volume}`).toContain(volume);
 });
 
 test("a service reached over the private network's plain http has its http switch on, and only there", () => {
@@ -84,8 +129,39 @@ test("every setting the compose file reads is explained in .env.example", () => 
     expect(documented, `${name} isn't in .env.example`).toContain(name);
 });
 
-test("ports don't collide, and every service that listens has an HTTPS address in the Caddyfile", () => {
-  const caddy = read(join(dir, "Caddyfile"));
+/**
+ * Each Caddy site's address and where it sends requests, read line by line: a site opens with a line
+ * ending in "{" (its address before it), and closes with a line that is only "}". The global options
+ * block, a bare "{", has no address.
+ */
+function caddySites(caddy: string): Map<string, string> {
+  const sites = new Map<string, string>();
+  let site: string | undefined;
+  for (const raw of caddy.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line === "}") site = undefined;
+    else if (line.endsWith("{")) site = line.slice(0, -1).trim() || undefined;
+    else if (site && line.startsWith("reverse_proxy "))
+      sites.set(site, line.split(/\s+/)[1] as string);
+  }
+  return sites;
+}
+
+/** The address each service is meant to be reached at. */
+const ADDRESSES: Record<string, string> = {
+  openbot: "{$DOMAIN}",
+  fleet: "fleet.{$DOMAIN}",
+  knowledge: "knowledge.{$DOMAIN}",
+  "catch-up": "catchup.{$DOMAIN}",
+  "plan-first": "planfirst.{$DOMAIN}",
+  "group-room": "room.{$DOMAIN}",
+  media: "media.{$DOMAIN}",
+  "evals-scores": "scores.{$DOMAIN}",
+};
+
+test("ports don't collide, each address reaches its own service, and only Caddy is open to the internet", () => {
+  const sites = caddySites(read(join(dir, "Caddyfile")));
   const ports = new Map<string, string>();
   for (const [name, s] of Object.entries(services)) {
     const port = s.environment?.PORT;
@@ -95,12 +171,14 @@ test("ports don't collide, and every service that listens has an HTTPS address i
       `${name} and ${ports.get(port)} share ${port}`,
     ).toBeUndefined();
     ports.set(port, name);
-    expect(caddy, `no Caddy address for ${name}`).toContain(
-      `reverse_proxy ${name}:${port}`,
+    expect(ADDRESSES[name], `no address planned for ${name}`).toBeDefined();
+    expect(sites.get(ADDRESSES[name] as string), `${ADDRESSES[name]}`).toBe(
+      `${name}:${port}`,
     );
   }
-  expect(caddy).toContain("reverse_proxy openbot:3001");
-  // Only Caddy is reachable from outside.
+  expect(sites.get("{$DOMAIN}")).toBe("openbot:3001");
+  // Every site the Caddyfile serves is one of these, so none is left pointing somewhere stale.
+  expect([...sites.keys()].sort()).toEqual(Object.values(ADDRESSES).sort());
   for (const [name, s] of Object.entries(services))
     if (name !== "caddy")
       expect(s.ports, `${name} publishes a port`).toBeUndefined();

@@ -37,6 +37,18 @@ to your server's. That gives you `baobabteam.duckdns.org`. Every name under it, 
 `fleet.baobabteam.duckdns.org`, points to the same server with nothing more to set up. A domain you
 own works the same way: point it and `*.` at the server.
 
+Check that the sub-names reach the server before going on. Each line should print your server's
+IP:
+
+```sh
+nslookup baobabteam.duckdns.org
+nslookup fleet.baobabteam.duckdns.org
+```
+
+DuckDNS answers every sub-name of a name it holds with that name's address, so there's nothing to
+add. If `fleet.` doesn't resolve, Caddy can't get its certificate: add a record for each
+sub-name (or a wildcard `*`) at your DNS provider.
+
 From here on, `<DOMAIN>` means that name.
 
 ## 3. Make the free accounts
@@ -59,6 +71,7 @@ On the server:
 git clone https://github.com/baobabstack-code/OpenBot.git /opt/openbot
 cd /opt/openbot/deploy/baobab
 cp .env.example .env
+chmod 600 .env    # it holds every secret: readable by you only
 nano .env    # fill in the Phase 1 part; secrets with: openssl rand -base64 32
 ./build.sh   # builds the two images; the first time takes a while
 docker compose up -d
@@ -90,8 +103,8 @@ to fix.
    docker compose ps    # each should say "Up"
    ```
 
-   Leave out `--profile evals` if you skipped Langfuse, and `--profile media` if you set no speech
-   model.
+   Leave out `--profile evals` if you skipped Langfuse, and `--profile media` if you set neither a
+   speech nor a video model.
 4. In OpenBot, as admin, **Add custom MCP** twice, and give the tools to the Bots that should have
    them:
    - `https://scores.<DOMAIN>/mcp` with `EVALS_SCORES_KEY` (the "how am I scoring?" tool);
@@ -100,14 +113,14 @@ to fix.
 
 **Check:**
 - [ ] Each page opens and asks for its password:
-  - `https://fleet.<DOMAIN>`
+  - `https://fleet.<DOMAIN>` (with the `evals` profile only)
   - `https://knowledge.<DOMAIN>`
   - `https://catchup.<DOMAIN>`
   - `https://planfirst.<DOMAIN>`
   - `https://room.<DOMAIN>`
 - [ ] Catch-up writes a summary, and the group room picks a Bot. Both use the Gemini key.
-- [ ] A Bot asked "how am I scoring?" answers, and one asked to read something aloud returns a
-  `media.` link that plays.
+- [ ] With `evals`: a Bot asked "how am I scoring?" answers. With `media`: one asked to read
+  something aloud returns a `media.` link that plays.
 - [ ] A new Bot proposes its standing work (first-plan), and `docker compose logs first-plan`
   shows it found the Bot.
 
@@ -126,13 +139,35 @@ went wrong.
 | Back up | `./backup.sh` (and daily from cron, as its first lines show) |
 | Stop everything | `docker compose --profile baobab --profile evals --profile media down` (data stays in its volumes) |
 
-**Backups.** `backup.sh` saves OpenBot's database and the services' state and media to `backups/`,
-keeping 14 of each. Copy them off the server now and then. A backup on the same disk is gone with
-the disk, and one server means no spare if it fails. To restore the database:
+**Backups.** `backup.sh` saves one dated set to `backups/`, keeping 14 sets:
+- OpenBot's database;
+- the Bots' workspace;
+- the first-plan and evals-sync state;
+- the media.
+
+While it saves, it pauses the two workers that keep state, so their state matches the database. It
+runs one at a time, and only a set that finished whole gets its dated name. Copy `backups/` off the
+server now and then. A backup on the same disk is gone with the disk, and one server means no spare
+if it fails.
+
+To restore a set, stop everything first, so nothing writes to the database or the volumes while
+they're replaced:
 
 ```sh
-docker compose exec -T postgres pg_restore -U openbot -d openbot --clean < backups/openbot-<date>.dump
+set=backups/<the set's folder>
+docker compose --profile baobab --profile evals --profile media stop
+docker compose up -d postgres            # only the database
+docker compose exec -T postgres pg_restore -U openbot -d openbot --clean --if-exists < "$set/openbot.dump"
+for v in openbot-workspace first-plan-state evals-sync-state media-data; do
+  [ -f "$set/$v.tar.gz" ] || continue
+  docker volume create "baobab_$v" >/dev/null
+  docker run --rm -v "baobab_$v":/data -v "$PWD/$set":/in:ro alpine \
+    sh -c 'rm -rf /data/* /data/..?* /data/.[!.]* 2>/dev/null; tar -xzf "/in/'"$v"'.tar.gz" -C /data'
+done
+docker compose --profile baobab --profile evals --profile media up -d
 ```
+
+On a new server, follow steps 1 to 4 first, through `./build.sh`, then restore before signing in.
 
 **A newer OpenBot.** The server image is pinned in `backend-images.env` at the repository root. When
 the fork moves to a newer one, `./build.sh` builds the app against it. Then run the Phase 1 checks
