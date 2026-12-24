@@ -67,6 +67,14 @@ services:
       CPK_INTELLIGENCE_API_KEY: ${CPK_INTELLIGENCE_API_KEY:?}
       # The model is connected in the app (Settings, AI providers). An OpenAI key here is used instead.
       OPENAI_API_KEY: ${OPENBOT_OPENAI_API_KEY:-}
+      # keys: each person connects an AI of their own in Settings, AI providers, from the full list
+      # (Google Gemini, Grok, OpenRouter, any OpenAI-compatible endpoint and the rest). Without it a
+      # team OpenBot offers only the OpenAI or Anthropic key in Admin, Vault.
+      OPENBOT_PERSONAL_AI: ${OPENBOT_PERSONAL_AI:-keys}
+      # A person's own AI may be any OpenAI-compatible address, so the server refuses to dial a private,
+      # loopback or link-local one (AI endpoints, agents, MCP servers): nobody can aim it at a service
+      # only this server's network reaches. OpenBot's own engine is exempt.
+      REFUSE_PRIVATE_ADDRESSES: "on"
     volumes:
       - openbot-workspace:/workspace
 

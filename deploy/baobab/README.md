@@ -85,7 +85,8 @@ Then open `https://<DOMAIN>` and sign in with Google as one of `INITIAL_ADMIN_EM
 
 **Check, before going on:**
 - [ ] The page loads over HTTPS, and sign-in works.
-- [ ] **Settings → AI providers → Google Gemini**: paste your AI Studio key.
+- [ ] **Settings → AI providers → Your AI → Google Gemini**: paste your AI Studio key. The same list
+      offers Grok, OpenRouter, any OpenAI-compatible endpoint and more (`OPENBOT_PERSONAL_AI=keys`).
 - [ ] **Settings → Setup** shows Intelligence and the AI model as Ready.
 - [ ] **Bots → Templates** lists the nine small-business roles (Estimator, Lead Finder and the rest).
 - [ ] A Bot made from a template answers a message.
