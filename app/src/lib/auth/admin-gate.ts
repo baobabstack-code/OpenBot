@@ -2,7 +2,13 @@ import type { QueryClient } from "@tanstack/react-query";
 import { redirect } from "@tanstack/react-router";
 import { deploymentCapabilitiesQueryOptions } from "../deployment/queries";
 import { currentUserQueryOptions } from "./queries";
-import { isOrganizationAdmin } from "./roles";
+import {
+  hasMinimumRole,
+  hasOrganizationPermission,
+  isOrganizationAdmin,
+  type KnownRole,
+  type OrganizationPermission,
+} from "./roles";
 
 /**
  * Admin's gate: Admin is for an admin of the organization the person is working in, in every
@@ -22,3 +28,35 @@ export async function adminGate(queryClient: QueryClient): Promise<void> {
     throw redirect({ to: "/" });
   }
 }
+
+/**
+ * Generic route-level RBAC gate. Ensures the signed-in user holds the required minimum role
+ * and/or organization permission before loading a route; otherwise redirects safely to `/`.
+ */
+export async function requireRoleGate(
+  queryClient: QueryClient,
+  requirement: {
+    minimumRole?: KnownRole;
+    permission?: OrganizationPermission;
+  },
+): Promise<void> {
+  const capabilities = await queryClient
+    .ensureQueryData(deploymentCapabilitiesQueryOptions())
+    .catch(() => undefined);
+  const user = await queryClient.ensureQueryData(currentUserQueryOptions());
+  const personal = capabilities?.edition === "personal";
+  if (
+    requirement.minimumRole &&
+    !personal &&
+    !hasMinimumRole(user?.role, requirement.minimumRole)
+  ) {
+    throw redirect({ to: "/" });
+  }
+  if (
+    requirement.permission &&
+    !hasOrganizationPermission(user?.role, requirement.permission, { personal })
+  ) {
+    throw redirect({ to: "/" });
+  }
+}
+

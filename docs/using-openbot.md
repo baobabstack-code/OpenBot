@@ -1180,3 +1180,37 @@ and everything that's only yours, right away, and you can't undo it.
 
 If you signed in a while ago, it asks you to **Sign in again** first, and brings you back to the
 dialog.
+
+## Agent Flows
+
+Open **Agent Flows** (`/flows`) from the sidebar to visually wire multi-Bot handoffs, triggers, and
+approval gates.
+
+- **Organization admins and owners** (or everyone in the personal edition) can create, edit, wire
+  handoff edges, require human approval on individual steps, and delete flows.
+- **Members** can inspect every workspace flow, export its Mermaid diagram, and press **Run flow**
+  to launch the orchestrated multi-Bot handoff directly in a conversation.
+
+## Agentic Mail (Baobab Mail)
+
+Open **Agentic Mail** (`/mail`) from the sidebar to give your Bots dedicated mailboxes powered by
+[Baobab Mail](https://baobabmail.dev).
+
+- **Compose & Activity**: send emails through `https://baobabmail.dev/api/emails` from a configured
+  Bot mailbox, test with `delivered@baobabmail.dev`, and hand any thread directly to a Bot for
+  follow-ups.
+- **Bot Mailboxes**: organization admins and owners can map dedicated addresses (such as
+  `chief-of-staff@yourdomain.com`) to specific Bots and require human approval before replies.
+- **Baobab Mail Setup & MCP**: organization admins configure the API URL, verified domain, and
+  session-only Bearer API key, and can attach Baobab Mail's built-in MCP server
+  (`https://baobabmail.dev/api/mcp`) under **Apps → Add custom MCP** so every built-in and AG-UI
+  Bot can send mail and manage templates directly.
+
+## Meetings
+
+Open **Meetings** (`/meetings`) from the sidebar to run team video calls alongside a Bot co-host.
+
+- Create instant WebRTC video rooms (Jitsi Meet by default, or any custom `https://` meeting room
+  URL), test your camera and microphone before joining, and join in-app or in a new tab.
+- Capture live meeting notes during the call, then press **Hand notes to Bot** to generate action
+  items and owners, or **Email recap** to send a summary through Agentic Mail.

@@ -4,11 +4,14 @@ import {
   type Icon,
   IconBolt,
   IconCompass,
+  IconGitBranch,
   IconLayoutCollage,
   IconLayoutDashboard,
+  IconMail,
   IconPlug,
   IconSettings,
   IconShieldLock,
+  IconVideo,
 } from "@/components/icons";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { isOrganizationAdmin } from "@/lib/auth/roles";
@@ -50,6 +53,9 @@ export type NavigationItem =
         | "artifacts"
         | "bots"
         | "bot-admin"
+        | "flows"
+        | "mail"
+        | "meetings"
         | "routines"
         | "memory"
         | "skills"
@@ -62,6 +68,9 @@ export type NavigationItem =
         | "/artifacts"
         | "/bots"
         | "/bot-admin"
+        | "/flows"
+        | "/mail"
+        | "/meetings"
         | "/routines"
         | "/memory"
         | "/skills"
@@ -151,6 +160,27 @@ export const NAVIGATION: readonly NavigationItem[] = [
     icon: IconLayoutDashboard,
     section: "primary",
     botAdminOnly: true,
+  },
+  {
+    id: "flows",
+    label: "Agent Flows",
+    to: "/flows",
+    icon: IconGitBranch,
+    section: "primary",
+  },
+  {
+    id: "mail",
+    label: "Agentic Mail",
+    to: "/mail",
+    icon: IconMail,
+    section: "primary",
+  },
+  {
+    id: "meetings",
+    label: "Meetings",
+    to: "/meetings",
+    icon: IconVideo,
+    section: "primary",
   },
   {
     id: "routines",

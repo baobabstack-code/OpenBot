@@ -28,6 +28,9 @@ import { Route as AuthedAppArtifactsRouteImport } from './routes/_authed/_app/ar
 import { Route as AuthedAppBotRouteImport } from './routes/_authed/_app/bot'
 import { Route as AuthedAppBotAdminRouteImport } from './routes/_authed/_app/bot-admin'
 import { Route as AuthedAppBrowserRouteImport } from './routes/_authed/_app/browser'
+import { Route as AuthedAppFlowsRouteImport } from './routes/_authed/_app/flows'
+import { Route as AuthedAppMailRouteImport } from './routes/_authed/_app/mail'
+import { Route as AuthedAppMeetingsRouteImport } from './routes/_authed/_app/meetings'
 import { Route as AuthedAppMemoryRouteImport } from './routes/_authed/_app/memory'
 import { Route as AuthedAppReachabilityRouteImport } from './routes/_authed/_app/reachability'
 import { Route as AuthedAppReconnectRouteImport } from './routes/_authed/_app/reconnect'
@@ -298,6 +301,21 @@ const AuthedAppBotAdminRoute = AuthedAppBotAdminRouteImport.update({
 const AuthedAppBrowserRoute = AuthedAppBrowserRouteImport.update({
   id: '/browser',
   path: '/browser',
+  getParentRoute: () => AuthedAppRoute,
+} as any)
+const AuthedAppFlowsRoute = AuthedAppFlowsRouteImport.update({
+  id: '/flows',
+  path: '/flows',
+  getParentRoute: () => AuthedAppRoute,
+} as any)
+const AuthedAppMailRoute = AuthedAppMailRouteImport.update({
+  id: '/mail',
+  path: '/mail',
+  getParentRoute: () => AuthedAppRoute,
+} as any)
+const AuthedAppMeetingsRoute = AuthedAppMeetingsRouteImport.update({
+  id: '/meetings',
+  path: '/meetings',
   getParentRoute: () => AuthedAppRoute,
 } as any)
 const AuthedAppMemoryRoute = AuthedAppMemoryRouteImport.update({
@@ -1312,6 +1330,9 @@ export interface FileRoutesByFullPath {
   '/bot': typeof AuthedAppBotRoute
   '/bot-admin': typeof AuthedAppBotAdminRouteWithChildren
   '/browser': typeof AuthedAppBrowserRoute
+  '/flows': typeof AuthedAppFlowsRoute
+  '/mail': typeof AuthedAppMailRoute
+  '/meetings': typeof AuthedAppMeetingsRoute
   '/memory': typeof AuthedAppMemoryRoute
   '/reachability': typeof AuthedAppReachabilityRoute
   '/reconnect': typeof AuthedAppReconnectRoute
@@ -1505,6 +1526,9 @@ export interface FileRoutesByTo {
   '/artifacts': typeof AuthedAppArtifactsRoute
   '/bot': typeof AuthedAppBotRoute
   '/browser': typeof AuthedAppBrowserRoute
+  '/flows': typeof AuthedAppFlowsRoute
+  '/mail': typeof AuthedAppMailRoute
+  '/meetings': typeof AuthedAppMeetingsRoute
   '/memory': typeof AuthedAppMemoryRoute
   '/reachability': typeof AuthedAppReachabilityRoute
   '/reconnect': typeof AuthedAppReconnectRoute
@@ -1702,6 +1726,9 @@ export interface FileRoutesById {
   '/_authed/_app/bot': typeof AuthedAppBotRoute
   '/_authed/_app/bot-admin': typeof AuthedAppBotAdminRouteWithChildren
   '/_authed/_app/browser': typeof AuthedAppBrowserRoute
+  '/_authed/_app/flows': typeof AuthedAppFlowsRoute
+  '/_authed/_app/mail': typeof AuthedAppMailRoute
+  '/_authed/_app/meetings': typeof AuthedAppMeetingsRoute
   '/_authed/_app/memory': typeof AuthedAppMemoryRoute
   '/_authed/_app/reachability': typeof AuthedAppReachabilityRoute
   '/_authed/_app/reconnect': typeof AuthedAppReconnectRoute
@@ -1902,6 +1929,9 @@ export interface FileRouteTypes {
     | '/bot'
     | '/bot-admin'
     | '/browser'
+    | '/flows'
+    | '/mail'
+    | '/meetings'
     | '/memory'
     | '/reachability'
     | '/reconnect'
@@ -2095,6 +2125,9 @@ export interface FileRouteTypes {
     | '/artifacts'
     | '/bot'
     | '/browser'
+    | '/flows'
+    | '/mail'
+    | '/meetings'
     | '/memory'
     | '/reachability'
     | '/reconnect'
@@ -2291,6 +2324,9 @@ export interface FileRouteTypes {
     | '/_authed/_app/bot'
     | '/_authed/_app/bot-admin'
     | '/_authed/_app/browser'
+    | '/_authed/_app/flows'
+    | '/_authed/_app/mail'
+    | '/_authed/_app/meetings'
     | '/_authed/_app/memory'
     | '/_authed/_app/reachability'
     | '/_authed/_app/reconnect'
@@ -2616,6 +2652,27 @@ declare module '@tanstack/react-router' {
       path: '/browser'
       fullPath: '/browser'
       preLoaderRoute: typeof AuthedAppBrowserRouteImport
+      parentRoute: typeof AuthedAppRoute
+    }
+    '/_authed/_app/flows': {
+      id: '/_authed/_app/flows'
+      path: '/flows'
+      fullPath: '/flows'
+      preLoaderRoute: typeof AuthedAppFlowsRouteImport
+      parentRoute: typeof AuthedAppRoute
+    }
+    '/_authed/_app/mail': {
+      id: '/_authed/_app/mail'
+      path: '/mail'
+      fullPath: '/mail'
+      preLoaderRoute: typeof AuthedAppMailRouteImport
+      parentRoute: typeof AuthedAppRoute
+    }
+    '/_authed/_app/meetings': {
+      id: '/_authed/_app/meetings'
+      path: '/meetings'
+      fullPath: '/meetings'
+      preLoaderRoute: typeof AuthedAppMeetingsRouteImport
       parentRoute: typeof AuthedAppRoute
     }
     '/_authed/_app/memory': {
@@ -4135,6 +4192,9 @@ interface AuthedAppRouteChildren {
   AuthedAppBotRoute: typeof AuthedAppBotRoute
   AuthedAppBotAdminRoute: typeof AuthedAppBotAdminRouteWithChildren
   AuthedAppBrowserRoute: typeof AuthedAppBrowserRoute
+  AuthedAppFlowsRoute: typeof AuthedAppFlowsRoute
+  AuthedAppMailRoute: typeof AuthedAppMailRoute
+  AuthedAppMeetingsRoute: typeof AuthedAppMeetingsRoute
   AuthedAppMemoryRoute: typeof AuthedAppMemoryRoute
   AuthedAppReachabilityRoute: typeof AuthedAppReachabilityRoute
   AuthedAppReconnectRoute: typeof AuthedAppReconnectRoute
@@ -4222,6 +4282,9 @@ const AuthedAppRouteChildren: AuthedAppRouteChildren = {
   AuthedAppBotRoute: AuthedAppBotRoute,
   AuthedAppBotAdminRoute: AuthedAppBotAdminRouteWithChildren,
   AuthedAppBrowserRoute: AuthedAppBrowserRoute,
+  AuthedAppFlowsRoute: AuthedAppFlowsRoute,
+  AuthedAppMailRoute: AuthedAppMailRoute,
+  AuthedAppMeetingsRoute: AuthedAppMeetingsRoute,
   AuthedAppMemoryRoute: AuthedAppMemoryRoute,
   AuthedAppReachabilityRoute: AuthedAppReachabilityRoute,
   AuthedAppReconnectRoute: AuthedAppReconnectRoute,

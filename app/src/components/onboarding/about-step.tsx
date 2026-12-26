@@ -10,6 +10,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { updateProfileNameMutationOptions } from "@/lib/auth/mutations";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { isOrganizationAdmin } from "@/lib/auth/roles";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { failureOf } from "@/lib/load-failure";
 import { useCurrentOrganizationId } from "@/lib/organizations/current";
@@ -46,7 +47,7 @@ export function AboutStep({ next, back }: StepProps) {
   const team = deployment.data?.edition !== "personal";
   const user = me.data ?? undefined;
   const role = user?.role;
-  const editable = role === "owner" || role === "admin";
+  const editable = isOrganizationAdmin(role);
 
   const knownName =
     user && !user.needsName && user.name && user.name !== user.email

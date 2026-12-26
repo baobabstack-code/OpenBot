@@ -222,6 +222,9 @@
     "_authed/_app/connections.new.tsx": {
       "screen": "apps_custom_mcp"
     },
+    "_authed/_app/flows.tsx": {
+      "screen": "agent_flows"
+    },
     "_authed/_app/group/$channelId.tsx": {
       "partOf": "conversation",
       "why": "A conversation with several Bots."
@@ -237,6 +240,12 @@
     },
     "_authed/_app/invitations.index.tsx": {
       "screen": "invitations"
+    },
+    "_authed/_app/mail.tsx": {
+      "screen": "agentic_mail"
+    },
+    "_authed/_app/meetings.tsx": {
+      "screen": "meetings"
     },
     "_authed/_app/memory.tsx": {
       "screen": "memory"

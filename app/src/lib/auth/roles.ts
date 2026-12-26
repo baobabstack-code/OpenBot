@@ -38,3 +38,62 @@ export function knownRole(role: string | null | undefined): KnownRole {
 export function isKnownRole(role: string): role is KnownRole {
   return role === "owner" || role === "admin" || role === "member";
 }
+
+const ROLE_RANK: Record<KnownRole, number> = {
+  member: 1,
+  admin: 2,
+  owner: 3,
+};
+
+/**
+ * Whether a role meets or exceeds a minimum organization role.
+ * Unknown, null, or undefined roles always evaluate as `member` (least privilege).
+ */
+export function hasMinimumRole(
+  role: string | null | undefined,
+  minimum: KnownRole,
+): boolean {
+  return ROLE_RANK[knownRole(role)] >= ROLE_RANK[minimum];
+}
+
+/**
+ * Workspace capabilities governed by organization role.
+ * Admin capabilities require `admin` or `owner` (or personal single-user edition).
+ * Member capabilities are available to any authenticated member of the organization.
+ */
+export type OrganizationPermission =
+  | "admin.access"
+  | "apps.add"
+  | "flows.manage"
+  | "flows.run"
+  | "mail.configure"
+  | "mail.send"
+  | "meetings.host"
+  | "meetings.join"
+  | "organization.rename"
+  | "people.manage";
+
+const ADMIN_ONLY_PERMISSIONS: ReadonlySet<OrganizationPermission> = new Set([
+  "admin.access",
+  "apps.add",
+  "flows.manage",
+  "mail.configure",
+  "organization.rename",
+  "people.manage",
+]);
+
+/**
+ * Single source of truth for role-based capability checks in the web app.
+ * Fails closed: unknown or missing roles are treated as `member`.
+ */
+export function hasOrganizationPermission(
+  role: string | null | undefined,
+  permission: OrganizationPermission,
+  options?: { personal?: boolean },
+): boolean {
+  if (ADMIN_ONLY_PERMISSIONS.has(permission)) {
+    return options?.personal === true || isOrganizationAdmin(role);
+  }
+  return role !== null && role !== undefined && role.trim().length > 0;
+}
+

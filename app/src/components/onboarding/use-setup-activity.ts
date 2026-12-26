@@ -17,6 +17,7 @@ import type {
 } from "@/lib/api/generated/model";
 import { approvalSettingsOptions } from "@/lib/approvals";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { isOrganizationAdmin } from "@/lib/auth/roles";
 import { useNotificationPermission } from "@/lib/notifications/permission";
 import {
   type ActivityRow,
@@ -62,7 +63,7 @@ export function useSetupActivity(
   const { data: user } = useQuery(currentUserQueryOptions());
   const organizationName = useCurrentOrganizationName();
   const { data: own } = useQuery(personalAiConnectionQueryOptions());
-  const admin = user?.role === "owner" || user?.role === "admin";
+  const admin = isOrganizationAdmin(user?.role);
   const canAdd = facts.edition === "personal" || admin;
   const personalList = useQuery({
     ...aiConnectionsQueryOptions("personal"),
